@@ -4,7 +4,7 @@ A web-based tool for BeamNG.drive modders: select a vehicle folder to inspect th
 
 Files are read locally in your browser and are never uploaded.
 
-<img width="640" height="360" alt="ds_cut" src="https://github.com/user-attachments/assets/d663d091-25a7-4b92-80d7-66262d1cede4" />
+<img width="1080" height="608" alt="ds_cut2" src="https://github.com/user-attachments/assets/66f6238b-3222-4ab4-bbdd-b91d9f4114ed" />
 
 
 ## Features
