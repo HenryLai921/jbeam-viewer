@@ -4,6 +4,9 @@ A web-based tool for BeamNG.drive modders: select a vehicle folder to inspect th
 
 Files are read locally in your browser and are never uploaded.
 
+<img width="640" height="360" alt="ds_cut" src="https://github.com/user-attachments/assets/d663d091-25a7-4b92-80d7-66262d1cede4" />
+
+
 ## Features
 
 - **Part Tree**: Lists the actually installed parts based on a `.pc` configuration, complete with source file and line number
