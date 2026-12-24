@@ -1,0 +1,1746 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JBeam Part Tree</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+/* 版面：上方工具列，下方左「零件樹」右「詳細面板」，窄螢幕改上下堆疊 */
+:root {
+  --bg: #f1f4f7;
+  --surface: #ffffff;
+  --sunken: #e8edf2;
+  --fg: #19202a;
+  --muted: #5d6977;
+  --line: #d5dde6;
+  --accent: #2c69ad;
+  --accent-soft: #dce8f6;
+  --pc: #b9581a;
+  --pc-soft: #fbe7d8;
+  --warn: #b0271d;
+  --warn-soft: #f8dcd9;
+  --hit: #fff1a8;
+  --sel-node: #c2185b;
+  --sel-beam: #a67c00;
+  --torsion: #7c4dcc; --find-node: #00806a;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151a; --surface: #192029; --sunken: #0d1115; --fg: #dde4ec; --muted: #8b98a7;
+    --line: #2a333e; --accent: #7aaae4; --accent-soft: #1d2d42; --pc: #f0995a; --pc-soft: #3a2616;
+    --warn: #f07a70; --warn-soft: #3d1c1a; --hit: #5a4c10; --sel-node: #ff5fa2; --sel-beam: #ffd23f; --torsion: #b48cff; --find-node: #2ee6c0; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151a; --surface: #192029; --sunken: #0d1115; --fg: #dde4ec; --muted: #8b98a7;
+  --line: #2a333e; --accent: #7aaae4; --accent-soft: #1d2d42; --pc: #f0995a; --pc-soft: #3a2616;
+  --warn: #f07a70; --warn-soft: #3d1c1a; --hit: #5a4c10; --sel-node: #ff5fa2; --sel-beam: #ffd23f; --torsion: #b48cff; --find-node: #2ee6c0; color-scheme: dark;
+}
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+/* 分頁：零件樹 / 3D */
+.tabs { display: flex; gap: 4px; }
+.tab { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); border-color: var(--line); font-weight: 500; }
+
+/* 3D 檢視 */
+.v3-bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 4px 10px; font-size: 13px; }
+.v3 { position: relative; height: min(62vh, 680px); min-height: 360px; border-radius: 6px; overflow: hidden; background: var(--sunken); }
+.v3 canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.v3-tip {
+  position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: nowrap; transform: translate(12px, -50%); z-index: 3;
+}
+.v3-label { position: absolute; pointer-events: none; font-family: var(--mono); font-size: 12px; font-weight: 800; color: var(--sel-node); transform: translate(5px, -50%); white-space: nowrap; text-shadow: 0 0 3px var(--sunken), 0 0 3px var(--sunken); z-index: 2; }
+/* 「查節點」找到的節點：放大的圓點 + 名稱字卡，畫在最上層，不會被模型擋住 */
+.v3-find { position: absolute; width: 0; height: 0; pointer-events: none; color: var(--find-node); z-index: 2; }
+.v3-find::before { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); background: currentColor; box-shadow: 0 0 0 2px var(--sunken); }
+.v3-find span { position: absolute; left: 18px; transform: translateY(-50%); padding: 3px 10px; border-radius: 6px; background: var(--surface); border: 2px solid currentColor; font-family: var(--mono); font-size: 18px; font-weight: 800; white-space: nowrap; }
+.v3-label.axis { font-weight: 800; font-size: 12px; }
+.v3-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); padding-top: 8px; }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+/* 3D 放大：整個面板蓋滿畫面（同時嘗試瀏覽器全螢幕） */
+#panel3d.v3max {
+  position: fixed; inset: 0; z-index: 50; border-radius: 0; display: flex; flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+#panel3d.v3max .panel-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-inline: max(10px, env(safe-area-inset-left, 0px)) max(10px, env(safe-area-inset-right, 0px)); }
+#panel3d.v3max .v3 { flex: 1; height: auto; min-height: 0; }
+body.v3max-open { overflow: hidden; }
+.v3-note { font-size: 12px; color: var(--muted); font-family: var(--mono); padding-top: 4px; }
+/* 找不到的模型清單（可收合） */
+.mesh-miss { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); font-size: 12px; }
+.mesh-miss summary { cursor: pointer; padding: 5px 10px; color: var(--warn); user-select: none; }
+.mesh-miss summary .hint { color: var(--muted); margin-left: 8px; }
+.mesh-miss ul { list-style: none; margin: 0; padding: 4px 10px 8px; max-height: 220px; overflow: auto; border-top: 1px solid var(--line); }
+.mesh-miss li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 2px 0; font-family: var(--mono); }
+.mesh-miss .mname { color: var(--fg); overflow-wrap: anywhere; }
+.mesh-miss .mref { font: inherit; font-size: 11px; color: var(--accent); background: none; border: none; padding: 0; cursor: pointer; }
+.mesh-miss .mref:hover { text-decoration: underline; }
+.mesh-miss .mref:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+h1 { font-family: var(--mono); font-weight: 800; font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+h1 span { color: var(--accent); }
+.sub { color: var(--muted); margin: 0; }
+
+.toolbar {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+}
+.toolbar .grp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+label.lbl { font-size: 12px; color: var(--muted); letter-spacing: 0.04em; }
+.btn {
+  font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--sunken); color: var(--fg);
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 500; }
+.btn:focus-visible, select:focus-visible, input:focus-visible, .part:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="file"] { display: none; }
+select, input[type="search"] {
+  font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--fg); min-width: 0;
+}
+input[type="search"] { font-family: var(--mono); width: 170px; }
+.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
+.status { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+.notice {
+  background: var(--accent-soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px;
+}
+
+.main { --split: 40%; display: grid; grid-template-columns: minmax(240px, var(--split)) 12px minmax(240px, 1fr); gap: 2px; align-items: start; }
+.main > .splitter { align-self: stretch; }
+.rightcol { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* 零件樹固定在畫面上，自己捲動，右邊捲動時仍看得到 */
+.tree-panel { position: sticky; top: max(8px, env(safe-area-inset-top, 0px)); max-height: calc(100vh - 16px); display: flex; flex-direction: column; }
+.tree-panel .panel-body { overflow: auto; flex: 1; }
+.splitter { cursor: col-resize; display: flex; justify-content: center; touch-action: none; border-radius: 4px; }
+.splitter::before { content: ""; width: 4px; border-radius: 2px; background: var(--line); }
+.splitter:hover::before, .splitter.drag::before, .splitter:focus-visible::before { background: var(--accent); }
+.splitter:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); gap: 16px; } .splitter { display: none; } .tree-panel { position: static; max-height: 70vh; } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.panel-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 10px 14px; border-bottom: 1px solid var(--line);
+}
+.panel-head h2 { font-size: 13px; margin: 0; letter-spacing: 0.06em; color: var(--muted); font-weight: 500; }
+.panel-body { padding: 10px 6px 14px 10px; overflow-x: auto; }
+
+/* 零件樹 */
+.tree { font-family: var(--mono); font-size: 13px; line-height: 1.7; }
+.tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px dashed var(--line); margin-left: 7px; }
+.tree > ul { border-left: 0; padding-left: 0; margin-left: 0; }
+.tree li { white-space: nowrap; }
+.row { display: inline-flex; align-items: baseline; gap: 6px; }
+.tog {
+  width: 16px; display: inline-block; text-align: center; color: var(--muted); cursor: pointer; user-select: none;
+  border: 0; background: none; font: inherit; padding: 0;
+}
+.tog.leaf { cursor: default; visibility: hidden; }
+.slot { color: var(--muted); }
+.desc { color: var(--muted); font-family: var(--sans); font-size: 12px; }
+.arrow { color: var(--muted); }
+.part {
+  color: var(--fg); font-weight: 600; cursor: pointer; border-radius: 4px; padding: 0 3px; border: 0; background: none; font: inherit; font-weight: 600;
+}
+.part:hover { background: var(--accent-soft); }
+.part.sel { background: var(--accent); color: var(--surface); }
+.part.match { background: var(--hit); }
+.meta { color: var(--muted); font-size: 12px; }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 10px; font-family: var(--sans); }
+.badge.pc { background: var(--pc-soft); color: var(--pc); }
+.badge.miss { background: var(--warn-soft); color: var(--warn); }
+.badge.empty { background: var(--sunken); color: var(--muted); }
+.collapsed > ul { display: none; }
+
+/* 詳細面板 */
+.detail { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.detail h3 { font-family: var(--mono); font-size: 17px; margin: 0; word-break: break-all; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+.sec-title { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; margin: 0 0 6px; }
+table { border-collapse: collapse; font-size: 12px; font-family: var(--mono); width: 100%; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-family: var(--sans); }
+td.pcv { color: var(--pc); font-weight: 600; }
+.tblwrap { overflow-x: auto; }
+.code {
+  font-family: var(--mono); font-size: 12px; line-height: 1.6; background: var(--sunken); border-radius: 6px;
+  max-height: 520px; overflow: auto; padding: 8px 0;
+}
+.code .ln { display: flex; white-space: pre; }
+.code .ln .n { color: var(--muted); width: 5ch; text-align: right; padding-right: 12px; flex: none; user-select: none; }
+.code .ln.hl { background: var(--hit); }
+.code .ln { cursor: pointer; }
+.code .ln:hover { background: var(--accent-soft); }
+.code .ln.fx { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--sel-beam); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: inherit; font-family: var(--mono); font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--sunken); color: var(--fg); cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.code .cm { color: var(--muted); }
+.code .var { color: var(--pc); cursor: pointer; }
+.code .var:hover, .varlink:hover { text-decoration: underline; }
+.varlink { cursor: pointer; color: var(--pc); }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; padding: 10px 12px; background: var(--pc-soft); border-radius: 6px; }
+.summary strong { font-family: var(--mono); }
+.res .code-snip { font-family: var(--mono); color: var(--fg); white-space: pre; overflow: hidden; text-overflow: ellipsis; max-width: 100%; flex-basis: 100%; }
+.empty-state { color: var(--muted); padding: 24px 14px; font-size: 13px; }
+
+.results { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; }
+.res { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 6px 8px; border-radius: 6px; background: var(--sunken); cursor: pointer; border: 0; text-align: left; color: var(--fg); font: inherit; }
+.res:hover { outline: 1px solid var(--accent); }
+.res .on { color: var(--accent); font-family: var(--sans); }
+.res .off { color: var(--muted); font-family: var(--sans); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); align-items: center; }
+@media (prefers-reduced-motion: no-preference) { .part, .btn { transition: background-color .12s, border-color .12s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>JBeam <span>Part Tree</span></h1>
+    <p class="sub">選車輛資料夾與 .pc，看實際裝上的零件、來源檔案與行號。檔案只在瀏覽器裡讀取，不會上傳。</p>
+  </header>
+
+  <div class="toolbar">
+    <div class="grp">
+      <label class="btn primary" for="dirInput">選擇車輛資料夾</label>
+      <input type="file" id="dirInput" webkitdirectory directory multiple>
+      <label class="btn" for="extraInput" title="例如從遊戲解出來的 vehicles\common">加入額外資料夾</label>
+      <input type="file" id="extraInput" webkitdirectory directory multiple>
+      <span class="lbl" id="cacheInfo" hidden></span>
+      <button class="btn" id="cacheClear" type="button" hidden title="刪除瀏覽器裡記住的額外資料夾內容">清除記憶</button>
+    </div>
+    <div class="grp">
+      <label class="lbl" for="pcSelect">配置 .pc</label>
+      <select id="pcSelect"></select>
+    </div>
+    <div class="grp">
+      <label class="lbl" for="filterInput">篩選零件</label>
+      <input type="search" id="filterInput" placeholder="coilover">
+      <label class="lbl" for="nodeInput">查節點</label>
+      <input type="search" id="nodeInput" placeholder="fx1l">
+      <label class="lbl" for="varInput">查變數</label>
+      <input type="search" id="varInput" placeholder="$camber_F">
+    </div>
+    <div class="grp">
+      <label class="check"><input type="checkbox" id="showEmpty"> 顯示空插槽</label>
+      <button class="btn" id="expandAll" type="button">全部展開</button>
+      <button class="btn" id="collapseAll" type="button">全部收合</button>
+    </div>
+    <span class="status" id="status"></span>
+  </div>
+
+  <div class="notice" id="notice">目前顯示的是內建的小範例（假資料 demo_car）。按「選擇車輛資料夾」載入你自己的車，例如 <code>bolide</code> 或 <code>mycar</code>。</div>
+
+  <div class="main">
+    <section class="panel tree-panel">
+      <div class="panel-head">
+        <h2>零件樹</h2>
+        <div class="legend" id="treeLegend">
+          <span><span class="badge pc">★ pc 改選</span> 不是預設零件</span>
+          <span><span class="badge miss">找不到</span> 不在已載入的資料夾</span>
+        </div>
+      </div>
+      <div class="panel-body" id="treeBody"><div class="tree" id="tree"></div></div>
+    </section>
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="拖曳調整左右寬度" tabindex="0" title="拖曳調整寬度，雙擊還原"></div>
+    <div class="rightcol">
+    <section class="panel" id="panel3d">
+      <div class="panel-head"><h2>3D 檢視</h2><span class="v3-note" id="meshStatus"></span></div>
+      <div class="panel-body" id="view3dBody">
+        <div class="v3-bar">
+          <button class="btn primary" id="meshLoad" type="button">載入模型</button>
+          <label class="check"><input type="checkbox" id="v3Mesh" checked> 模型</label>
+          <label class="check"><input type="checkbox" id="v3Nodes" checked> 節點</label>
+          <label class="check"><input type="checkbox" id="v3Beams" checked> beam</label>
+          <label class="check"><input type="checkbox" id="v3Labels" checked> 選取零件的節點名稱</label>
+          <label class="check"><input type="checkbox" id="v3Only"> 只顯示選取零件</label>
+          <button class="btn" id="v3Fit" type="button">重設視角</button>
+          <button class="btn" id="v3Max" type="button" title="放大到整個畫面（Esc 還原）">⤢ 放大</button>
+        </div>
+        <details class="mesh-miss" id="meshMissing" hidden>
+          <summary id="meshMissingSum"></summary>
+          <ul id="meshMissingList"></ul>
+        </details>
+        <div class="v3" id="v3"><div class="v3-tip" id="v3Tip" hidden></div></div>
+        <div class="v3-legend">
+          <span><span class="sw" id="swNormal"></span>一般 beam</span>
+          <span><span class="sw" id="swBounded"></span>BOUNDED（避震、止擋）</span>
+          <span><span class="sw" id="swHydro"></span>hydros、rails（轉向等）</span>
+          <span><span class="sw" id="swTorsion"></span>torsionbars</span>
+          <span><span class="sw" id="swSelNode"></span>選取零件的節點</span>
+          <span><span class="sw" id="swSel"></span>選取零件的 beam</span>
+          <span>左鍵旋轉 · 右鍵平移 · 滾輪縮放 · 點節點看所屬零件</span>
+        </div>
+        <div class="v3-note" id="v3Note"></div>
+      </div>
+    </section>
+    <section class="panel" id="side">
+      <div class="panel-head"><h2 id="sideTitle">零件詳細</h2></div>
+      <div id="sideBody"><div class="empty-state">點零件樹裡的零件名稱，這裡會顯示它的插槽、變數與原始碼。也可以在上方「查節點」輸入節點名稱。</div></div>
+    </section>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/ColladaLoader.js"></script>
+<!-- 粗線：WebGL 的一般線條在 Windows 上永遠只有 1 像素，要加粗必須用這三個模組 -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/lines/LineSegmentsGeometry.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/lines/LineMaterial.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/lines/LineSegments2.js"></script>
+<script>
+// ---------- 寬容的 jbeam 解析器：忽略逗號與註解，靠括號判斷結構 ----------
+function tokenize(text) {
+  const toks = []; const n = text.length; let i = 0, line = 1;
+  const stop = ' \t\r\n,{}[]:"';
+  while (i < n) {
+    const c = text[i];
+    if (c === '\n') { line++; i++; continue; }
+    if (c === ' ' || c === '\t' || c === '\r' || c === ',') { i++; continue; }
+    if (c === '/' && text[i + 1] === '/') { while (i < n && text[i] !== '\n') i++; continue; }
+    if (c === '/' && text[i + 1] === '*') {
+      const e = text.indexOf('*/', i + 2); const end = e < 0 ? n : e + 2;
+      for (let k = i; k < end; k++) if (text[k] === '\n') line++;
+      i = end; continue;
+    }
+    if (c === '"') {
+      const start = line; let j = i + 1, s = '';
+      while (j < n && text[j] !== '"') {
+        if (text[j] === '\\') { s += text[j + 1]; j += 2; continue; }
+        if (text[j] === '\n') line++;
+        s += text[j]; j++;
+      }
+      toks.push({ k: 's', v: s, l: start }); i = j + 1; continue;
+    }
+    if ('{}[]:'.includes(c)) { toks.push({ k: c, l: line }); i++; continue; }
+    let j = i;
+    while (j < n && !stop.includes(text[j]) && !(text[j] === '/' && (text[j + 1] === '/' || text[j + 1] === '*'))) j++;
+    if (j === i) { i++; continue; }
+    toks.push({ k: 'w', v: text.slice(i, j), l: line }); i = j;
+  }
+  return toks;
+}
+
+function hide(o, k, v) { Object.defineProperty(o, k, { value: v, enumerable: false }); }
+
+function parseJbeam(text) {
+  const t = tokenize(text); let i = 0;
+  function value() {
+    const tok = t[i++]; if (!tok) return null;
+    if (tok.k === '{') return obj(tok.l);
+    if (tok.k === '[') return arr(tok.l);
+    if (tok.k === 's') return tok.v;
+    if (tok.k === 'w') {
+      if (tok.v === 'true') return true;
+      if (tok.v === 'false') return false;
+      if (tok.v === 'null') return null;
+      const f = Number(tok.v); return Number.isNaN(f) ? tok.v : f;
+    }
+    return null;
+  }
+  function obj(startLine) {
+    const out = {}; const lines = {};
+    hide(out, '__line', startLine); hide(out, '__lines', lines);
+    while (i < t.length) {
+      const tok = t[i];
+      if (tok.k === '}') { i++; hide(out, '__end', tok.l); break; }
+      i++;
+      if (tok.k !== 's' && tok.k !== 'w') continue;
+      if (t[i] && t[i].k === ':') i++;
+      lines[tok.v] = tok.l;
+      out[tok.v] = value();
+    }
+    return out;
+  }
+  function arr(startLine) {
+    const out = []; hide(out, '__line', startLine);
+    while (i < t.length) {
+      const k = t[i].k;
+      if (k === ']') { hide(out, '__end', t[i].l); i++; break; }
+      if (k === '}' || k === ':') { i++; continue; }
+      out.push(value());
+    }
+    return out;
+  }
+  while (i < t.length && t[i].k !== '{') i++;
+  if (i >= t.length) return {};
+  const first = t[i++];
+  return obj(first.l);
+}
+
+// ---------- 資料 ----------
+const state = {
+  files: new Map(),   // 路徑 -> 文字行陣列
+  parts: new Map(),   // 零件名 -> { data, file, line, end }
+  dupes: new Map(),   // 零件名 -> 其他定義位置
+  pcs: new Map(),     // 檔名 -> { parts, vars, model }
+  selected: null,
+  findNode: null,     // 「查節點」要在 3D 標出的節點名稱（跟著輸入框，換配置或換車後仍有效）
+  hlLine: null,
+  installed: new Set(),
+  isDemo: true,
+  extraTexts: new Map(),  // 額外資料夾的 jbeam：路徑 -> 文字（換車時保留、存進記憶）
+  extraDae: new Set(),    // 額外資料夾裡的 .dae 路徑
+  daeFiles: new Map(),  // .dae 路徑 -> File（不預先讀取）
+};
+
+function addFile(path, text) {
+  state.files.set(path, text.split(/\r?\n/));
+  let data;
+  try { data = parseJbeam(text); } catch (e) { console.warn('解析失敗', path, e); return; }
+  if (path.toLowerCase().endsWith('.pc')) {
+    const name = path.split('/').pop();
+    state.pcs.set(name, { parts: data.parts || {}, vars: data.vars || {}, model: data.model || '' });
+    return;
+  }
+  for (const [name, part] of Object.entries(data)) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+    const rec = { data: part, file: path, line: data.__lines[name], end: part.__end || data.__lines[name] };
+    if (state.parts.has(name)) {
+      if (!state.dupes.has(name)) state.dupes.set(name, []);
+      state.dupes.get(name).push(rec);
+    } else state.parts.set(name, rec);
+  }
+}
+
+function slotTypes(part) {
+  const st = part.slotType;
+  return Array.isArray(st) ? st : (st ? [st] : []);
+}
+
+// 回傳 [{ slot, def, desc, allow }]，同時支援 slots2 與舊版 slots
+function getSlots(part) {
+  const out = [];
+  if (Array.isArray(part.slots2)) {
+    for (const r of part.slots2.slice(1)) {
+      if (Array.isArray(r) && r.length >= 4 && typeof r[0] === 'string')
+        out.push({ slot: r[0], def: r[3] || '', desc: typeof r[4] === 'string' ? r[4] : '', allow: Array.isArray(r[1]) ? r[1] : null,
+          opt: r.slice(5).find(x => x && typeof x === 'object' && !Array.isArray(x)) || null });  // 插槽選項，例如 nodeOffset
+    }
+  } else if (Array.isArray(part.slots)) {
+    for (const r of part.slots.slice(1)) {
+      if (Array.isArray(r) && r.length >= 2 && typeof r[0] === 'string')
+        out.push({ slot: r[0], def: r[1] || '', desc: typeof r[2] === 'string' ? r[2] : '', allow: [r[0]],
+          opt: r.slice(3).find(x => x && typeof x === 'object' && !Array.isArray(x)) || null });  // 舊格式的插槽選項在第 4 欄
+    }
+  }
+  return out;
+}
+
+function currentPc() {
+  const v = document.getElementById('pcSelect').value;
+  return v ? state.pcs.get(v) : null;
+}
+
+function findRoot(pc) {
+  const mains = [...state.parts.entries()].filter(([, p]) => slotTypes(p.data).includes('main')).map(([n]) => n);
+  if (pc && pc.model && mains.includes(pc.model)) return pc.model;
+  return mains[0] || null;
+}
+
+// ---------- jbeam 公式計算 ----------
+// 支援 "$=" 開頭的公式：數字、$變數、nil/true/false、+ - * / % ^、== ~= != < <= > >=、and/or/not、
+// 以及 case(條件1, 值1, 條件2, 值2, ..., 預設值)、min、max、abs、floor、ceil、sqrt、sin、cos 等
+function currentVars() {
+  const vars = {};
+  // 先用所有零件宣告的預設值，再用目前 .pc 覆寫
+  const take = rec => { (rec.data.variables || []).forEach(v => { if (Array.isArray(v) && typeof v[0] === 'string' && v[0].startsWith('$') && !(v[0] in vars)) vars[v[0]] = v[4]; }); };
+  for (const n of state.installed) { const rec = state.parts.get(n); if (rec) take(rec); }
+  state.parts.forEach(take);
+  const pc = currentPc();
+  if (pc && pc.vars) Object.assign(vars, pc.vars);
+  return vars;
+}
+
+function evalExpr(src, vars) {
+  const toks = src.match(/\$?[A-Za-z_][\w]*|\d*\.?\d+(?:[eE][-+]?\d+)?|==|~=|!=|<=|>=|[-+*/%^()<>,]/g) || [];
+  let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  const F = { min: Math.min, max: Math.max, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, rad: x => x * Math.PI / 180, deg: x => x * 180 / Math.PI };
+  function primary() {
+    const t = next();
+    if (t === '(') { const v = or(); next(); return v; }
+    if (t === '-') return -unary();
+    if (t === 'nil') return null;
+    if (t === 'true') return true;
+    if (t === 'false') return false;
+    if (t === 'not') return !truthy(unary());
+    if (t && t[0] === '$') return t in vars ? vars[t] : null;
+    if (t && /^[\d.]/.test(t)) return Number(t);
+    if (t && peek() === '(') {
+      next(); const args = [];
+      while (peek() && peek() !== ')') { args.push(or()); if (peek() === ',') next(); }
+      next();
+      if (t === 'case') {
+        for (let k = 0; k + 1 < args.length; k += 2) if (truthy(args[k])) return args[k + 1];
+        return args.length % 2 ? args[args.length - 1] : null;
+      }
+      return F[t] ? F[t](...args) : null;
+    }
+    return null;
+  }
+  const truthy = v => v !== null && v !== false && v !== undefined;
+  function unary() { return primary(); }
+  function pow() { let v = unary(); while (peek() === '^') { next(); v = Math.pow(v, unary()); } return v; }
+  function mul() { let v = pow(); while (['*', '/', '%'].includes(peek())) { const o = next(), w = pow(); v = o === '*' ? v * w : o === '/' ? v / w : v % w; } return v; }
+  function add() { let v = mul(); while (['+', '-'].includes(peek())) { const o = next(), w = mul(); v = o === '+' ? v + w : v - w; } return v; }
+  function cmp() {
+    let v = add();
+    while (['==', '~=', '!=', '<', '<=', '>', '>='].includes(peek())) {
+      const o = next(), w = add();
+      v = o === '==' ? v === w : (o === '~=' || o === '!=') ? v !== w : o === '<' ? v < w : o === '<=' ? v <= w : o === '>' ? v > w : v >= w;
+    }
+    return v;
+  }
+  function and() { let v = cmp(); while (peek() === 'and') { next(); const w = cmp(); v = truthy(v) ? w : v; } return v; }
+  function or() { let v = and(); while (peek() === 'or') { next(); const w = and(); v = truthy(v) ? v : w; } return v; }
+  try { return or(); } catch (e) { return null; }
+}
+
+// 把 jbeam 的值轉成數字：數字直接用，"$=..." 算公式，"$變數" 查變數；算不出來回傳 null
+function numVal(v, vars) {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string') return null;
+  let r = null;
+  if (v.startsWith('$=')) r = evalExpr(v.slice(2), vars);
+  else if (v.startsWith('$')) r = v in vars ? vars[v] : null;
+  return typeof r === 'number' && isFinite(r) ? r : null;
+}
+
+// ---------- 畫樹 ----------
+const el =(tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function partButton(name) {
+  const b = el('button', 'part', name);
+  b.type = 'button'; b.dataset.part = name;
+  if (state.selected === name) b.classList.add('sel');
+  b.addEventListener('click', () => selectPart(name, null));
+  return b;
+}
+
+function renderTree() {
+  const tree = document.getElementById('tree');
+  tree.textContent = '';
+  state.installed = new Set();
+  const pc = currentPc();
+  const root = findRoot(pc);
+  const status = document.getElementById('status');
+  if (!root) {
+    tree.append(el('div', 'empty-state', state.parts.size ? '找不到 slotType 為 "main" 的零件。請確認選的是車輛資料夾（裡面有主檔，例如 bolide.jbeam）。' : '還沒有載入任何 jbeam。'));
+    status.textContent = `${state.parts.size} 個零件`;
+    return;
+  }
+  const filter = document.getElementById('filterInput').value.trim().toLowerCase();
+  const showEmpty = document.getElementById('showEmpty').checked;
+  let count = 0, overrides = 0, missing = 0;
+  // 插槽上的 nodeOffset 會往下累加到子零件（例如輪框零件靠它放到正確的輪距與軸距）
+  state.offsets = new Map();
+  const preVars = currentVars();
+  const addOff = (a, o) => !o ? a : { x: a.x + (numVal(o.x, preVars) || 0), y: a.y + (numVal(o.y, preVars) || 0), z: a.z + (numVal(o.z, preVars) || 0) };
+
+  function build(name, seen, off = { x: 0, y: 0, z: 0 }) {
+    // 回傳 { li 內容節點陣列, hasMatch }
+    const info = state.parts.get(name);
+    count++; state.installed.add(name);
+    if (!state.offsets.has(name)) state.offsets.set(name, off);
+    const row = el('span', 'row');
+    const kids = [];
+    let hasMatch = filter && name.toLowerCase().includes(filter);
+    if (info && !seen.has(name)) {
+      for (const s of getSlots(info.data)) {
+        let chosen = s.def, src = 'default';
+        if (pc && Object.prototype.hasOwnProperty.call(pc.parts, s.slot)) { chosen = pc.parts[s.slot]; src = 'pc'; }
+        if (!chosen && !showEmpty) continue;
+        const li = el('li');
+        const r = el('span', 'row');
+        const tog = el('button', 'tog', '▾'); tog.type = 'button';
+        r.append(tog, el('span', 'slot', `<${s.slot}>`));
+        if (s.desc) r.append(el('span', 'desc', s.desc));
+        r.append(el('span', 'arrow', '→'));
+        let sub = null, subMatch = filter && s.slot.toLowerCase().includes(filter);
+        if (!chosen) {
+          r.append(el('span', 'badge empty', '空'));
+        } else {
+          const child = state.parts.get(chosen);
+          r.append(partButton(chosen));
+          if (filter && chosen.toLowerCase().includes(filter)) r.lastChild.classList.add('match');
+          if (child) {
+            r.append(el('span', 'meta', `[${slotTypes(child.data).join(', ')}] ${child.file}:${child.line}`));
+            if (s.allow && !slotTypes(child.data).some(t => s.allow.includes(t)))
+              r.append(el('span', 'badge miss', 'slotType 不符'));
+          } else { r.append(el('span', 'badge miss', '找不到')); missing++; }
+          const b = build(chosen, new Set([...seen, name]), addOff(off, s.opt && s.opt.nodeOffset));
+          sub = b.ul; subMatch = subMatch || b.hasMatch;
+        }
+        if (src === 'pc' && chosen !== s.def) { r.append(el('span', 'badge pc', `★ pc 改選（預設 ${s.def || '空'}）`)); overrides++; }
+        if (filter && !subMatch) continue;
+        hasMatch = hasMatch || subMatch;
+        li.append(r);
+        if (sub && sub.children.length) {
+          li.append(sub);
+          tog.addEventListener('click', () => { li.classList.toggle('collapsed'); tog.textContent = li.classList.contains('collapsed') ? '▸' : '▾'; });
+        } else tog.classList.add('leaf');
+        kids.push(li);
+      }
+    }
+    const ul = el('ul');
+    kids.forEach(k => ul.append(k));
+    return { ul, hasMatch };
+  }
+
+  const rootInfo = state.parts.get(root);
+  const top = el('ul'); const li = el('li'); const r = el('span', 'row');
+  const tog = el('button', 'tog leaf', '▾'); tog.type = 'button';
+  r.append(tog, partButton(root), el('span', 'meta', `[main] ${rootInfo.file}:${rootInfo.line}`));
+  li.append(r);
+  const b = build(root, new Set());
+  li.append(b.ul); top.append(li); tree.append(top);
+  if (filter && !b.hasMatch) tree.append(el('div', 'empty-state', `沒有零件或插槽名稱包含「${filter}」。`));
+  status.textContent = `已讀 ${state.parts.size} 個零件 · 裝上 ${count} 個 · pc 改選 ${overrides} · 找不到 ${missing}`;
+  build3D();
+}
+
+// ---------- 詳細面板 ----------
+function codeBlock(rec, hl) {
+  const lines = state.files.get(rec.file) || [];
+  const box = el('div', 'code');
+  const from = rec.line, to = Math.max(rec.end, rec.line);
+  for (let n = from; n <= to && n <= lines.length; n++) {
+    const row = el('div', 'ln' + (n === hl ? ' hl' : ''));
+    row.dataset.n = n;
+    row.append(el('span', 'n', String(n)));
+    const text = lines[n - 1];
+    const span = el('span');
+    const ci = text.indexOf('//');
+    const codePart = ci >= 0 ? text.slice(0, ci) : text;
+    // 把 $變數 標色
+    codePart.split(/(\$=?[A-Za-z_][\w]*)/).forEach((seg, k) => span.append(k % 2 ? el('span', 'var', seg) : document.createTextNode(seg)));
+    if (ci >= 0) span.append(el('span', 'cm', text.slice(ci)));
+    row.append(span);
+    box.append(row);
+  }
+  // 點原始碼裡的 $變數 直接查它
+  box.addEventListener('click', e => {
+    if (e.target.classList.contains('var')) { searchVar(e.target.textContent); return; }
+    const row = e.target.closest('.ln');
+    if (!row) return;
+    const n = Number(row.dataset.n);
+    if (n === from) { setFocus(null); return; }  // 點零件第一行 = 整個零件
+    // 點註解行：往下選到「已包含資料列之後的下一個註解」或區塊結尾；點一般行：只選那一行
+    const isComment = t => /^\s*\/\//.test(t);
+    let to2 = n;
+    if (isComment(lines[n - 1])) {
+      let seenData = false;
+      for (let k = n + 1; k <= to; k++) {
+        const t = lines[k - 1];
+        if (/^\s*[\]}]/.test(t) || (isComment(t) && seenData)) break;
+        if (/^\s*\[/.test(t)) seenData = true;
+        to2 = k;
+      }
+    }
+    setFocus({ from: n, to: to2 });
+  });
+  return box;
+}
+
+function selectPart(name, hlLine) {
+  state.selected = name;
+  state.focus = null;  // 換零件時取消「只看某一段」
+  recolor3D();
+  document.querySelectorAll('.part.sel').forEach(p => p.classList.remove('sel'));
+  document.querySelectorAll(`.part[data-part="${CSS.escape(name)}"]`).forEach(p => p.classList.add('sel'));
+  const body = document.getElementById('sideBody');
+  body.textContent = '';
+  const rec = state.parts.get(name);
+  document.getElementById('sideTitle').textContent = '零件詳細';
+  if (!rec) {
+    body.append(el('div', 'empty-state', `「${name}」不在已載入的資料夾裡。官方車的輪框、燈泡、煞車來令片等常放在遊戲的 vehicles/common，可用「加入額外資料夾」載入。`));
+    return;
+  }
+  const d = el('div', 'detail');
+  d.append(el('h3', null, name));
+  const kv = el('dl', 'kv');
+  const add = (k, v) => { kv.append(el('dt', null, k), el('dd', null, v)); };
+  if (rec.data.information && rec.data.information.name) add('顯示名稱', rec.data.information.name);
+  add('slotType', slotTypes(rec.data).join(', ') || '（無）');
+  add('位置', `${rec.file} 第 ${rec.line}–${rec.end} 行`);
+  add('目前配置', state.installed.has(name) ? '有裝' : '沒裝');
+  const nodes = Array.isArray(rec.data.nodes) ? rec.data.nodes.filter(r => Array.isArray(r) && typeof r[1] === 'number') : [];
+  add('定義節點', nodes.length ? `${nodes.length} 顆：${nodes.map(r => r[0]).join(' ')}` : '0');
+  if (state.dupes.has(name)) add('同名定義', state.dupes.get(name).map(x => `${x.file}:${x.line}`).join('、') + '（遊戲只會用其中一個）');
+  d.append(kv);
+
+  // 區塊按鈕：點一下只在 3D 高亮這個區塊（例如只看 torsionbars）
+  const secWrap = el('div');
+  secWrap.append(el('p', 'sec-title', '區塊（點一下只在 3D 高亮這段；也可以直接點原始碼的行或註解）'));
+  const chips = el('div', 'chips'); chips.id = 'chips';
+  const addChip = (label, range) => {
+    const c = el('button', 'chip', label); c.type = 'button';
+    c.dataset.range = range ? `${range.from}-${range.to}` : '';
+    if (!range) c.classList.add('on');
+    c.addEventListener('click', () => setFocus(range));
+    chips.append(c);
+  };
+  addChip('整個零件', null);
+  for (const [key, val] of Object.entries(rec.data)) {
+    if (!val || typeof val !== 'object' || key === 'information') continue;
+    const from = rec.data.__lines[key], to = val.__end || val.__line || from;
+    let count;
+    if (Array.isArray(val)) {
+      const rows = val.filter(x => Array.isArray(x));
+      const h = rows[0];
+      const isHeader = h && h.every(x => typeof x === 'string') && h.some(x => x.endsWith(':') || ['id', 'mesh', 'name', 'type'].includes(x));
+      count = rows.length - (isHeader ? 1 : 0);
+    } else count = Object.keys(val).length;
+    addChip(`${key} ${count}`, { from, to });
+  }
+  secWrap.append(chips); d.append(secWrap);
+
+  const slots = getSlots(rec.data);
+  if (slots.length) {
+    const wrap = el('div');
+    wrap.append(el('p', 'sec-title', '插槽（這個零件提供的插座）'));
+    const tw = el('div', 'tblwrap'); const tb = el('table');
+    tb.innerHTML = '<tr><th>插槽</th><th>可插的 slotType</th><th>預設</th><th>說明</th></tr>';
+    slots.forEach(s => { const tr = el('tr'); [s.slot, (s.allow || []).join(', '), s.def || '（空）', s.desc].forEach(v => tr.append(el('td', null, v))); tb.append(tr); });
+    tw.append(tb); wrap.append(tw); d.append(wrap);
+  }
+
+  if (Array.isArray(rec.data.variables) && rec.data.variables.length > 1) {
+    const pc = currentPc();
+    const wrap = el('div');
+    wrap.append(el('p', 'sec-title', '變數（調校選單滑桿；pc 欄是目前 .pc 覆寫的值）'));
+    const tw = el('div', 'tblwrap'); const tb = el('table');
+    tb.innerHTML = '<tr><th>名稱</th><th>預設</th><th>最小</th><th>最大</th><th>pc</th><th>標題</th></tr>';
+    rec.data.variables.slice(1).forEach(v => {
+      if (!Array.isArray(v)) return;
+      const tr = el('tr');
+      const nameTd = el('td'); const nameLink = el('span', 'varlink', String(v[0]));
+      nameLink.title = '查這個變數在哪裡被使用'; nameLink.addEventListener('click', () => searchVar(String(v[0])));
+      nameTd.append(nameLink); tr.append(nameTd);
+      [v[4], v[5], v[6]].forEach(x => tr.append(el('td', null, x == null ? '' : String(x))));
+      const pv = pc && pc.vars && Object.prototype.hasOwnProperty.call(pc.vars, v[0]) ? String(pc.vars[v[0]]) : '';
+      tr.append(el('td', pv ? 'pcv' : null, pv || '—'));
+      tr.append(el('td', null, v[7] || ''));
+      tb.append(tr);
+    });
+    tw.append(tb); wrap.append(tw); d.append(wrap);
+  }
+
+  const src = el('div');
+  src.append(el('p', 'sec-title', '原始碼'));
+  const cb = codeBlock(rec, hlLine);
+  src.append(cb); d.append(src);
+  body.append(d);
+  if (hlLine) {
+    const target = cb.querySelector(`.ln[data-n="${hlLine}"]`);
+    if (target) cb.scrollTop = target.offsetTop - cb.clientHeight / 3;
+  }
+  if (window.matchMedia('(max-width: 900px)').matches) document.getElementById('side').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- 查節點 ----------
+function searchNode(id) {
+  state.findNode = id;
+  recolor3D();
+  const shown = revealFound();
+  const body = document.getElementById('sideBody');
+  body.textContent = '';
+  document.getElementById('sideTitle').textContent = `節點 ${id}`;
+  const d = el('div', 'detail');
+  const hits = [];
+  const all = [...state.parts.entries()];
+  state.dupes.forEach((list, name) => list.forEach(r => all.push([name, r])));
+  for (const [name, rec] of all) {
+    const nodes = rec.data.nodes;
+    if (!Array.isArray(nodes)) continue;
+    for (const r of nodes) if (Array.isArray(r) && r[0] === id && typeof r[1] === 'number') hits.push({ name, rec, row: r });
+  }
+  if (!hits.length) {
+    d.append(el('div', 'empty-state', `找不到「${id}」的節點定義。它可能是由產生器（例如 pressureWheels）產生、寫在未載入的資料夾，或是名稱打錯。`));
+  } else {
+    if (V3) d.append(el('p', 'sub', shown ? '已在 3D 檢視中標出（清空「查節點」欄位可取消）。'
+      : hits.some(h => state.installed.has(h.name)) ? '座標是無法計算的公式，所以 3D 檢視沒有畫出這顆節點。'
+      : '定義它的零件不在目前配置裡，所以 3D 檢視沒有這顆節點。'));
+    d.append(el('p', 'sec-title', `定義位置（${hits.length} 處；點一下跳到原始碼）`));
+    const list = el('div', 'results');
+    hits.sort((a, b) => state.installed.has(b.name) - state.installed.has(a.name));
+    hits.forEach(h => {
+      const b = el('button', 'res'); b.type = 'button';
+      b.append(el('strong', null, h.name));
+      b.append(el('span', state.installed.has(h.name) ? 'on' : 'off', state.installed.has(h.name) ? '目前配置有裝' : '目前配置沒裝'));
+      b.append(el('span', null, `(${h.row.slice(1, 4).join(', ')})`));
+      b.append(el('span', 'meta', `${h.rec.file}:${h.row.__line}`));
+      b.addEventListener('click', () => selectPart(h.name, h.row.__line));
+      list.append(b);
+    });
+    d.append(list);
+  }
+  body.append(d);
+}
+
+// ---------- 查變數 ----------
+// 依檔案建立「行號 → 所屬零件」的對照，讓使用處能跳到正確的零件
+function partAtLine(file, line) {
+  let best = null;
+  const check = (name, rec) => { if (rec.file === file && line >= rec.line && line <= rec.end && (!best || rec.line > best.rec.line)) best = { name, rec }; };
+  state.parts.forEach((rec, name) => check(name, rec));
+  state.dupes.forEach((list, name) => list.forEach(rec => check(name, rec)));
+  return best;
+}
+
+function searchVar(raw) {
+  const name = raw.replace(/^\$=?/, '').replace(/^\$/, '').trim();
+  if (!name) return;
+  const full = '$' + name;
+  document.getElementById('varInput').value = full;
+  const body = document.getElementById('sideBody');
+  body.textContent = '';
+  document.getElementById('sideTitle').textContent = `變數 ${full}`;
+  const d = el('div', 'detail');
+
+  // 1. 宣告（variables 區塊）
+  const decls = [];
+  const all = [...state.parts.entries()];
+  state.dupes.forEach((list, n) => list.forEach(r => all.push([n, r])));
+  for (const [pname, rec] of all) {
+    const vars = rec.data.variables;
+    if (!Array.isArray(vars)) continue;
+    for (const r of vars) if (Array.isArray(r) && r[0] === full) decls.push({ pname, rec, row: r });
+  }
+  decls.sort((a, b) => state.installed.has(b.pname) - state.installed.has(a.pname));
+
+  // 2. .pc 覆寫
+  const pcHits = [...state.pcs.entries()].filter(([, pc]) => pc.vars && Object.prototype.hasOwnProperty.call(pc.vars, full));
+  const pcNow = currentPc();
+  const pcName = document.getElementById('pcSelect').value;
+
+  // 3. 使用處（逐行搜尋，排除宣告那一行）
+  const re = new RegExp('\\$' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w])');
+  const declLines = new Set(decls.map(x => x.rec.file + ':' + x.row.__line));
+  const uses = [];
+  state.files.forEach((lines, file) => {
+    if (file.toLowerCase().endsWith('.pc')) return;
+    lines.forEach((text, idx) => {
+      if (!re.test(text) || declLines.has(file + ':' + (idx + 1))) return;
+      const ci = text.indexOf('//');
+      const m = text.search(re);
+      uses.push({ file, line: idx + 1, text: text.trim(), comment: ci >= 0 && m > ci, owner: partAtLine(file, idx + 1) });
+    });
+  });
+  uses.sort((a, b) => (b.owner && state.installed.has(b.owner.name)) - (a.owner && state.installed.has(a.owner.name)));
+
+  // 摘要：目前配置下實際的值
+  const sum = el('div', 'summary');
+  const activeDecl = decls.find(x => state.installed.has(x.pname)) || decls[0];
+  let nowVal = activeDecl ? activeDecl.row[4] : null, nowSrc = activeDecl ? `預設值（${activeDecl.pname}）` : '';
+  if (pcNow && pcNow.vars && Object.prototype.hasOwnProperty.call(pcNow.vars, full)) { nowVal = pcNow.vars[full]; nowSrc = `${pcName} 覆寫`; }
+  if (nowVal != null) { sum.append(el('span', null, '目前值')); sum.append(el('strong', null, String(nowVal))); sum.append(el('span', null, `來自 ${nowSrc}`)); }
+  else sum.append(el('span', null, '沒有找到這個變數的宣告。它可能寫在未載入的資料夾（例如 vehicles/common），或名稱打錯。'));
+  d.append(sum);
+
+  const section = (title, items, render) => {
+    const wrap = el('div');
+    wrap.append(el('p', 'sec-title', title));
+    if (!items.length) { wrap.append(el('div', 'meta', '（無）')); d.append(wrap); return; }
+    const list = el('div', 'results');
+    items.forEach(it => list.append(render(it)));
+    wrap.append(list); d.append(wrap);
+  };
+  const onOff = n => el('span', state.installed.has(n) ? 'on' : 'off', state.installed.has(n) ? '目前配置有裝' : '目前配置沒裝');
+
+  section(`宣告（${decls.length} 處，variables 區塊）`, decls, h => {
+    const b = el('button', 'res'); b.type = 'button';
+    b.append(el('strong', null, h.pname), onOff(h.pname));
+    b.append(el('span', null, `預設 ${h.row[4]}　範圍 ${h.row[5]} ~ ${h.row[6]}`));
+    if (h.row[7]) b.append(el('span', 'meta', h.row[7]));
+    b.append(el('span', 'meta', `${h.rec.file}:${h.row.__line}`));
+    b.addEventListener('click', () => selectPart(h.pname, h.row.__line));
+    return b;
+  });
+
+  section(`.pc 覆寫（${pcHits.length} 個配置）`, pcHits, ([file, pc]) => {
+    const b = el('div', 'res');
+    b.append(el('strong', null, file), el('span', null, `= ${pc.vars[full]}`));
+    if (file === pcName) b.append(el('span', 'on', '目前選的配置'));
+    return b;
+  });
+
+  const shown = uses.slice(0, 300);
+  section(`使用處（${uses.length} 行${uses.length > shown.length ? '，只列前 300' : ''}；點一下跳到原始碼）`, shown, u => {
+    const b = el('button', 'res'); b.type = 'button';
+    if (u.owner) b.append(el('strong', null, u.owner.name), onOff(u.owner.name));
+    if (u.comment) b.append(el('span', 'off', '在註解裡'));
+    b.append(el('span', 'meta', `${u.file}:${u.line}`));
+    b.append(el('span', 'code-snip', u.text));
+    if (u.owner) b.addEventListener('click', () => selectPart(u.owner.name, u.line));
+    return b;
+  });
+
+  body.append(d);
+  if (window.matchMedia('(max-width: 900px)').matches) document.getElementById('side').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- 載入 ----------
+async function loadFiles(fileList, replace) {
+  const files = [...fileList].filter(f => /\.(jbeam|pc)$/i.test(f.name));
+  const daes = [...fileList].filter(f => /\.dae$/i.test(f.name));
+  if (!files.length && !daes.length) { document.getElementById('status').textContent = '這個資料夾裡沒有 .jbeam、.pc 或 .dae 檔'; return; }
+  if (replace || state.isDemo) {
+    state.files.clear(); state.parts.clear(); state.dupes.clear(); state.pcs.clear(); state.selected = null;
+    // 換車時清掉模型快取，但保留「額外資料夾」（例如 common）的內容
+    for (const p of [...state.daeFiles.keys()]) if (!state.extraDae.has(p)) state.daeFiles.delete(p);
+    for (const p of [...MESH.index.keys()]) if (!state.extraDae.has(p)) MESH.index.delete(p);
+    // 「已解析」整個清掉（額外資料夾的 .dae 也是）：下面會丟掉沒存進記憶的網格，
+    // 若額外 .dae 還標成已解析，新車要用、但上一台車沒用到的網格就再也不會被讀出來。
+    // 之後只有「需要的網格還沒有」的檔案才會重新解析，已記住的網格不會觸發重讀。
+    MESH.parsed.clear();
+    for (const [n, g] of [...MESH.geoms]) if (!MESH.keep.has(n)) { g.dispose(); MESH.geoms.delete(n); }
+    MESH.active = false;
+    if (MESH.group) MESH.group.clear();
+    meshStatus('');
+    renderMissing([], new Map());
+    for (const [p, t] of state.extraTexts) addFile(p, t);
+  }
+  // .dae 只記下檔案，按「載入模型」時才讀
+  daes.forEach(f => {
+    const p = f.webkitRelativePath || f.name;
+    state.daeFiles.set(p, f);
+    if (!replace) state.extraDae.add(p);
+  });
+  state.isDemo = false;
+  if (V3) V3.needFit = true;
+  document.getElementById('notice').hidden = true;
+  const newExtra = [];
+  for (const f of files) {
+    const rel = (f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name;
+    const text = await f.text();
+    addFile(rel, text);
+    if (!replace) { state.extraTexts.set(rel, text); newExtra.push([rel, text]); }
+  }
+  if (newExtra.length) { await cachePut('jbeam', newExtra); updateCacheInfo(); }
+  fillPcSelect();
+  renderTree();
+  document.getElementById('sideBody').innerHTML = '<div class="empty-state">點零件樹裡的零件名稱，這裡會顯示它的插槽、變數與原始碼。</div>';
+}
+
+// ---------- 記憶（IndexedDB）：額外資料夾的 jbeam 文字與用過的網格 ----------
+// 只存在這個瀏覽器；清除網站資料就會不見。任何錯誤都只是「記不住」，不影響主功能。
+let cacheDB = null;
+function cacheOpen() {
+  if (cacheDB) return cacheDB;
+  cacheDB = new Promise(res => {
+    try {
+      const r = indexedDB.open('jbeamPartTree', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('jbeam'); r.result.createObjectStore('mesh'); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return cacheDB;
+}
+async function cachePut(store, entries) {
+  const db = await cacheOpen(); if (!db) return;
+  await new Promise(res => {
+    try {
+      const tx = db.transaction(store, 'readwrite');
+      for (const [k, v] of entries) tx.objectStore(store).put(v, k);
+      tx.oncomplete = tx.onerror = tx.onabort = () => res();
+    } catch (e) { console.warn(e); res(); }
+  });
+}
+async function cacheAll(store) {
+  const db = await cacheOpen(); if (!db) return [];
+  return new Promise(res => {
+    try {
+      const out = [];
+      const req = db.transaction(store).objectStore(store).openCursor();
+      req.onsuccess = () => { const c = req.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); };
+      req.onerror = () => res(out);
+    } catch (e) { res([]); }
+  });
+}
+function geomToRecord(g) {
+  return { pos: g.attributes.position.array, nor: g.attributes.normal ? g.attributes.normal.array : null, idx: g.index ? g.index.array : null };
+}
+function recordToGeom(r) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(r.pos, 3));
+  if (r.nor) g.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3)); else g.computeVertexNormals();
+  if (r.idx) g.setIndex(new THREE.BufferAttribute(r.idx, 1));
+  return g;
+}
+function updateCacheInfo() {
+  const info = document.getElementById('cacheInfo'), btn = document.getElementById('cacheClear');
+  const n = state.extraTexts.size, m = MESH.keep.size;
+  info.hidden = btn.hidden = !(n || m);
+  info.textContent = `已記住額外資料夾（${n} 個 jbeam、${m} 個網格）`;
+}
+async function restoreCache() {
+  const texts = await cacheAll('jbeam');
+  const meshes = typeof THREE === 'undefined' ? [] : await cacheAll('mesh');
+  if (!texts.length && !meshes.length) return;
+  if (state.isDemo) {  // 有記憶就不顯示範例車
+    state.files.clear(); state.parts.clear(); state.dupes.clear(); state.pcs.clear(); state.selected = null;
+    state.isDemo = false;
+  }
+  for (const [p, t] of texts) { state.extraTexts.set(p, t); addFile(p, t); }
+  for (const [n, r] of meshes) {
+    if (MESH.geoms.has(n)) continue;
+    try { MESH.geoms.set(n, recordToGeom(r)); MESH.keep.add(n); } catch (e) { console.warn(e); }
+  }
+  document.getElementById('notice').hidden = true;
+  fillPcSelect(); renderTree(); updateCacheInfo();
+  document.getElementById('status').textContent = '已自動載入記住的額外資料夾，接著選擇車輛資料夾即可';
+}
+async function clearCache() {
+  const db = await cacheOpen();
+  if (db) await new Promise(res => {
+    try { const tx = db.transaction(['jbeam', 'mesh'], 'readwrite'); tx.objectStore('jbeam').clear(); tx.objectStore('mesh').clear(); tx.oncomplete = tx.onerror = () => res(); }
+    catch (e) { res(); }
+  });
+  state.extraTexts.clear(); state.extraDae.clear(); MESH.keep.clear();
+  updateCacheInfo();
+  document.getElementById('status').textContent = '已清除記憶（目前畫面上的資料保留到下次換車或重新整理）';
+}
+document.getElementById('cacheClear').addEventListener('click', clearCache);
+
+function fillPcSelect() {
+  const sel = document.getElementById('pcSelect');
+  const prev = sel.value;
+  sel.textContent = '';
+  const o = el('option', null, '（不用 .pc，全部用預設）'); o.value = ''; sel.append(o);
+  [...state.pcs.keys()].sort().forEach(k => { const op = el('option', null, k); op.value = k; sel.append(op); });
+  if (state.pcs.has(prev)) sel.value = prev;
+  else if (state.pcs.size) sel.value = [...state.pcs.keys()].sort()[0];
+}
+
+document.getElementById('dirInput').addEventListener('change', e => { loadFiles(e.target.files, true); e.target.value = ''; });
+document.getElementById('extraInput').addEventListener('change', e => { loadFiles(e.target.files, false); e.target.value = ''; });
+document.getElementById('pcSelect').addEventListener('change', () => { renderTree(); if (state.selected) selectPart(state.selected, null); });
+document.getElementById('showEmpty').addEventListener('change', renderTree);
+let ft; document.getElementById('filterInput').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(renderTree, 150); });
+document.getElementById('nodeInput').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value.trim()) searchNode(e.target.value.trim()); });
+document.getElementById('nodeInput').addEventListener('search', e => { if (e.target.value.trim()) searchNode(e.target.value.trim()); });
+// 清空欄位（或按 x）就取消 3D 高亮
+document.getElementById('nodeInput').addEventListener('input', e => { if (!e.target.value.trim() && state.findNode) { state.findNode = null; recolor3D(); } });
+document.getElementById('varInput').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value.trim()) searchVar(e.target.value.trim()); });
+document.getElementById('varInput').addEventListener('search', e => { if (e.target.value.trim()) searchVar(e.target.value.trim()); });
+document.getElementById('expandAll').addEventListener('click', () => document.querySelectorAll('#tree li.collapsed').forEach(li => { li.classList.remove('collapsed'); li.querySelector('.tog').textContent = '▾'; }));
+document.getElementById('collapseAll').addEventListener('click', () => document.querySelectorAll('#tree li').forEach(li => { if (li.querySelector(':scope > ul')) { li.classList.add('collapsed'); li.querySelector('.tog').textContent = '▸'; } }));
+
+// ---------- 內建範例（假資料，只為了開啟時有東西看） ----------
+const DEMO = {
+'demo_car.jbeam': `{
+"demo_car": {
+    "information":{ "authors":"範例", "name":"Demo Car" },
+    "slotType" : "main",
+    "slots2": [
+        ["name",            "allowTypes",        "denyTypes", "default",          "description"],
+        ["demo_chassis",    ["demo_chassis"],    [],          "demo_chassis",     "Chassis"],
+    ],
+},
+"demo_chassis": {
+    "information":{ "name":"Chassis" },
+    "slotType" : "demo_chassis",
+    "slots2": [
+        ["name",              "allowTypes",          "denyTypes", "default",            "description"],
+        ["demo_suspension_F", ["demo_suspension_F"], [],          "demo_suspension_F",  "Front Suspension"],
+        ["demo_spoiler",      ["demo_spoiler"],      [],          "",                   "Spoiler"],
+    ],
+    "nodes": [
+        ["id", "posX", "posY", "posZ"],
+        {"nodeWeight":10},
+        ["fx1l", 0.40, -1.40, 0.20],
+        ["fx1r",-0.40, -1.40, 0.20],
+    ],
+},
+}`,
+'demo_suspension_F.jbeam': `{
+"demo_suspension_F": {
+    "information":{ "name":"Front Suspension" },
+    "slotType" : "demo_suspension_F",
+    "slots2": [
+        ["name",             "allowTypes",         "denyTypes", "default",               "description"],
+        ["demo_coilover_F",  ["demo_coilover_F"],  [],          "demo_coilover_F_sport", "Front Struts"],
+        ["demo_steering",    ["demo_steering"],    [],          "demo_steering",         "Steering"],
+    ],
+    "variables": [
+        ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+        ["$camber_F", "range", "", "Wheel Alignment", 0.993, 0.95, 1.04, "Camber Adjust", "外傾"],
+    ],
+    "nodes": [
+        ["id", "posX", "posY", "posZ"],
+        ["fh2l", 0.68, -1.27, 0.48],
+        ["fh2r",-0.68, -1.27, 0.48],
+    ],
+    "beams": [
+        ["id1:", "id2:"],
+        //上臂預壓產生外傾
+        ["fx1l", "fh2l", {"beamPrecompression":"$=$camber_F"}],
+    ],
+},
+"demo_coilover_F_sport": {
+    "information":{ "name":"Sport Front Coilovers" },
+    "slotType" : "demo_coilover_F",
+},
+"demo_coilover_F_race": {
+    "information":{ "name":"Race Front Coilovers" },
+    "slotType" : "demo_coilover_F",
+},
+"demo_steering": {
+    "information":{ "name":"Steering" },
+    "slotType" : "demo_steering",
+},
+}`,
+'race.pc': `{
+  "format":2,
+  "model":"demo_car",
+  "parts":{
+    "demo_coilover_F":"demo_coilover_F_race",
+    "demo_spoiler":"demo_spoiler_big",
+  },
+  "vars":{ "$camber_F":0.985 }
+}`,
+};
+for (const [p, t] of Object.entries(DEMO)) addFile(p, t);
+fillPcSelect();
+renderTree();
+
+// ---------- 選取範圍 ----------
+// state.focus = null 代表整個選取零件；{ from, to } 代表只看該零件原始碼的這幾行
+function inFocus(part, line) {
+  if (!state.selected || part !== state.selected) return false;
+  const f = state.focus;
+  return !f || (line >= f.from && line <= f.to);
+}
+
+function setFocus(range) {
+  state.focus = range;
+  document.querySelectorAll('#sideBody .code .ln').forEach(r => {
+    const n = Number(r.dataset.n);
+    r.classList.toggle('fx', !!range && n >= range.from && n <= range.to);
+  });
+  const key = range ? `${range.from}-${range.to}` : '';
+  document.querySelectorAll('#chips .chip').forEach(c => c.classList.toggle('on', c.dataset.range === key));
+  recolor3D();
+}
+
+// ---------- 3D 檢視 ----------
+// ===== 可以自己調的外觀設定 =====
+const HIGHLIGHT_BEAM_WIDTH = 3;   // 高亮 beam 的粗細，單位是螢幕像素（1 = 跟一般 beam 一樣細）
+
+// BeamNG 座標 (x, y, z) 以 z 為上；three.js 以 y 為上，所以畫的時候用 (x, z, -y)
+var V3 = null;
+const toV = (x, y, z) => new THREE.Vector3(x, z, -y);
+const cssColor = name => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888');
+
+function init3D() {
+  if (V3 || typeof THREE === 'undefined') return;
+  const box = document.getElementById('v3');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  box.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 500);
+  camera.position.set(4, 3, 4);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  V3 = { box, renderer, scene, camera, controls, nodes: [], beams: [], pts: null, lines: null, helpers: new THREE.Group(), labels: [], axisLabels: [], hover: -1, needFit: true };
+  scene.add(V3.helpers);
+
+  const resize = () => {
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (V3 && V3.fatMat) V3.fatMat.resolution.set(w, h);  // 粗線要知道畫面大小才算得出像素寬度
+  };
+  new ResizeObserver(resize).observe(box);
+  resize();
+
+  // 滑鼠：找螢幕上最近的節點（10px 內）
+  const tip = document.getElementById('v3Tip');
+  let downAt = null;
+  const nearest = ev => {
+    const r = renderer.domElement.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = -1, bd = 100;
+    const v = new THREE.Vector3();
+    V3.nodes.forEach((n, i) => {
+      if (!n.visible) return;
+      v.copy(n.v).project(camera);
+      if (v.z > 1) return;
+      const sx = (v.x + 1) / 2 * r.width, sy = (1 - v.y) / 2 * r.height;
+      const d = (sx - mx) ** 2 + (sy - my) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    });
+    return { i: best, mx, my };
+  };
+  renderer.domElement.addEventListener('pointermove', ev => {
+    const { i, mx, my } = nearest(ev);
+    V3.hover = i;
+    if (i < 0) { tip.hidden = true; renderer.domElement.style.cursor = ''; return; }
+    const n = V3.nodes[i];
+    tip.textContent = `${n.id}  (${n.x}, ${n.y}, ${n.z})  ${n.defs.map(d => d.part).join(' + ')}`;
+    tip.style.left = mx + 'px'; tip.style.top = my + 'px'; tip.hidden = false;
+    renderer.domElement.style.cursor = 'pointer';
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { tip.hidden = true; });
+  renderer.domElement.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; });
+  renderer.domElement.addEventListener('pointerup', ev => {
+    if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
+    const { i } = nearest(ev);
+    if (i >= 0) {
+      // 重複定義時，優先跳到目前選取的那個零件
+      const n = V3.nodes[i];
+      const d = n.defs.find(x => x.part === state.selected) || n.defs[0];
+      selectPart(d.part, d.line);
+    }
+  });
+
+  const loop = () => {
+    requestAnimationFrame(loop);
+    if (document.getElementById('view3dBody').hidden) return;
+    controls.update();
+    renderer.render(scene, camera);
+    placeLabels();
+  };
+  loop();
+  build3D();
+}
+
+function makeLabel(text, cls) {
+  const d = el('div', 'v3-label' + (cls ? ' ' + cls : ''), text);
+  V3.box.append(d);
+  return d;
+}
+
+function placeLabels() {
+  const w = V3.box.clientWidth, h = V3.box.clientHeight;
+  const v = new THREE.Vector3();
+  for (const L of V3.labels.concat(V3.axisLabels)) {
+    v.copy(L.v).project(V3.camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) { L.el.hidden = true; continue; }
+    L.el.hidden = false;
+    L.el.style.left = ((v.x + 1) / 2 * w) + 'px';
+    L.el.style.top = ((1 - v.y) / 2 * h) + 'px';
+  }
+}
+
+// 收集目前配置（state.installed）裡所有零件的節點與 beam
+function collect3D() {
+  const nodes = [], idx = new Map(), beams = [];
+  let formula = 0, missing = 0;
+  const missingNames = new Set();
+  const vars = currentVars();
+  for (const name of state.installed) {
+    const rec = state.parts.get(name);
+    if (!rec || !Array.isArray(rec.data.nodes)) continue;
+    const off = (state.offsets && state.offsets.get(name)) || { x: 0, y: 0, z: 0 };
+    for (const r of rec.data.nodes) {
+      if (!Array.isArray(r) || typeof r[0] !== 'string' || r[0] === 'id') continue;
+      let [x, y, z] = [r[1], r[2], r[3]].map(v => numVal(v, vars));
+      if (x === null || y === null || z === null) { formula++; continue; }
+      // nodeOffset：x 往車外加（依節點本身 x 的正負），y、z 直接加
+      x += (x < 0 ? -1 : 1) * off.x; y += off.y; z += off.z;
+      // 同一顆節點可能被多個零件重複定義（例如車門與門板都寫了 d14r），全部記下來
+      if (idx.has(r[0])) { nodes[idx.get(r[0])].defs.push({ part: name, line: r.__line }); continue; }
+      idx.set(r[0], nodes.length);
+      nodes.push({ id: r[0], x: +x.toFixed(4), y: +y.toFixed(4), z: +z.toFixed(4), v: toV(x, y, z), part: name, line: r.__line, defs: [{ part: name, line: r.__line }], visible: true });
+    }
+  }
+  for (const name of state.installed) {
+    const rec = state.parts.get(name);
+    if (!rec) continue;
+    for (const key of ['beams', 'hydros']) {
+      const arr = rec.data[key];
+      if (!Array.isArray(arr)) continue;
+      const cur = {};
+      for (const r of arr) {
+        if (r && typeof r === 'object' && !Array.isArray(r)) { Object.assign(cur, r); continue; }  // 設定行，往下繼承
+        if (!Array.isArray(r) || typeof r[0] !== 'string' || typeof r[1] !== 'string' || r[0].endsWith(':')) continue;
+        const inline = r.find(x => x && typeof x === 'object' && !Array.isArray(x)) || {};
+        const a = idx.get(r[0]), b = idx.get(r[1]);
+        if (a === undefined || b === undefined) {
+          missing++;
+          if (a === undefined) missingNames.add(r[0]);
+          if (b === undefined) missingNames.add(r[1]);
+          continue;
+        }
+        const type = String(inline.beamType || cur.beamType || '|NORMAL');
+        const kind = key === 'hydros' ? 'hydro' : type.includes('BOUNDED') ? 'bounded' : 'normal';
+        beams.push({ a, b, kind, part: name, line: r.__line });
+      }
+    }
+    // torsionbars：四顆節點 [id1, id2, id3, id4]，扭轉軸是 id2–id3，畫成三段折線
+    if (Array.isArray(rec.data.torsionbars)) {
+      for (const r of rec.data.torsionbars) {
+        if (!Array.isArray(r) || r.length < 4 || ![0, 1, 2, 3].every(k => typeof r[k] === 'string') || r[0].endsWith(':')) continue;
+        const ids = r.slice(0, 4).map(n => idx.get(n));
+        if (ids.some(x => x === undefined)) { missing++; r.slice(0, 4).forEach((n, k) => { if (ids[k] === undefined) missingNames.add(n); }); continue; }
+        for (let k = 0; k < 3; k++) beams.push({ a: ids[k], b: ids[k + 1], kind: 'torsion', part: name, line: r.__line });
+      }
+    }
+    // rails：沿著 links 依序連線（轉向機的滑軌等）
+    const rails = rec.data.rails;
+    if (rails && typeof rails === 'object' && !Array.isArray(rails)) {
+      for (const [rname, rail] of Object.entries(rails)) {
+        const links = rail && (rail['links:'] || rail.links);
+        if (!Array.isArray(links)) continue;
+        const line = rails.__lines ? rails.__lines[rname] : rails.__line;
+        for (let k = 0; k + 1 < links.length; k++) {
+          const a = idx.get(links[k]), b = idx.get(links[k + 1]);
+          if (a === undefined || b === undefined) { missing++; continue; }
+          beams.push({ a, b, kind: 'rail', part: name, line });
+        }
+      }
+    }
+  }
+  return { nodes, beams, formula, missing, missingNames };
+}
+
+function build3D() {
+  if (!V3) return;
+  const { scene, helpers } = V3;
+  if (V3.pts) { scene.remove(V3.pts); V3.pts.geometry.dispose(); }
+  if (V3.lines) { scene.remove(V3.lines); V3.lines.geometry.dispose(); }
+  helpers.clear();
+  V3.axisLabels.forEach(L => L.el.remove()); V3.axisLabels = [];
+
+  const data = collect3D();
+  V3.nodes = data.nodes; V3.beams = data.beams;
+
+  // 地面格線（z = 0）與座標軸
+  const grid = new THREE.GridHelper(8, 16, cssColor('--line'), cssColor('--line'));
+  helpers.add(grid);
+  const axes = [['+x', [1, 0, 0], '#d0453a'], ['+y', [0, 1, 0], '#3f9a4a'], ['+z', [0, 0, 1], '#3a6fd0']];
+  for (const [label, d, col] of axes) {
+    const g = new THREE.BufferGeometry().setFromPoints([toV(0, 0, 0), toV(d[0], d[1], d[2])]);
+    helpers.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: col })));
+    const L = { v: toV(d[0] * 1.08, d[1] * 1.08, d[2] * 1.08), el: makeLabel(label, 'axis') };
+    L.el.style.color = col;
+    V3.axisLabels.push(L);
+  }
+
+  const pos = new Float32Array(V3.nodes.length * 3);
+  V3.nodes.forEach((n, i) => { pos[i * 3] = n.v.x; pos[i * 3 + 1] = n.v.y; pos[i * 3 + 2] = n.v.z; });
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  pg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(V3.nodes.length * 3), 3));
+  V3.pts = new THREE.Points(pg, new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true }));
+  scene.add(V3.pts);
+
+  const lp = new Float32Array(V3.beams.length * 6);
+  V3.beams.forEach((b, i) => {
+    const A = V3.nodes[b.a].v, B = V3.nodes[b.b].v;
+    lp.set([A.x, A.y, A.z, B.x, B.y, B.z], i * 6);
+  });
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+  lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(V3.beams.length * 6), 3));
+  V3.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true }));
+  scene.add(V3.lines);
+
+  let note = `節點 ${V3.nodes.length} · beam ${V3.beams.length}`;
+  if (data.missing) note += ` · 有 ${data.missing} 根 beam 的端點找不到（例如 ${[...data.missingNames].slice(0, 5).join('、')}），可能是 pressureWheels 等產生器生成的節點，或在未載入的資料夾`;
+  if (data.formula) note += ` · ${data.formula} 顆節點座標是公式，未畫出`;
+  V3.baseNote = note;
+  document.getElementById('v3Note').textContent = note;
+
+  recolor3D();
+  if (V3.needFit && V3.nodes.length) { fit3D(); V3.needFit = false; }
+  // 換了 .pc 之後，若已經開過模型，就補讀新需要的網格
+  if (MESH.active) loadMeshes();
+}
+
+function recolor3D() {
+  if (!V3 || !V3.pts) return;
+  const sel = state.selected;
+  const only = document.getElementById('v3Only').checked && sel;
+  const bg = cssColor('--sunken');
+  // 選取零件：節點用桃紅、beam 用黃，和模型的藍色區分
+  const cNode = cssColor('--fg'), cSel = cssColor('--sel-beam'), cSelNode = cssColor('--sel-node');
+  document.getElementById('swSelNode').style.background = '#' + cSelNode.getHexString();
+  const cNormal = cssColor('--muted'), cBounded = cssColor('--pc'), cHydro = new THREE.Color('#2a9d8f'), cTorsion = cssColor('--torsion');
+  const dim = c => c.clone().lerp(bg, sel ? 0.7 : 0);
+  ['swNormal', 'swBounded', 'swHydro', 'swTorsion', 'swSel'].forEach((id, k) => { document.getElementById(id).style.background = '#' + [cNormal, cBounded, cHydro, cTorsion, cSel][k].getHexString(); });
+
+  // 選取範圍內用到的節點（自己定義的 + beam 借用的）
+  const used = new Set();
+  V3.beams.forEach(b => { if (inFocus(b.part, b.line)) { used.add(b.a); used.add(b.b); } });
+  const definedBy = n => n.defs.some(d => inFocus(d.part, d.line));
+  V3.nodes.forEach((n, i) => { if (definedBy(n)) used.add(i); });
+  let extra = '';
+  recolorMeshes();
+  if (state.focus) extra = ` · 只高亮 ${sel} 第 ${state.focus.from}–${state.focus.to} 行` + (used.size ? '' : '（這段沒有能在 3D 顯示的節點或 beam）');
+  else if (sel && !used.size) extra = state.installed.has(sel) ? ` · ${sel} 沒有自己的節點或 beam（可能只有外觀網格）` : ` · ${sel} 不在目前的配置裡，所以 3D 不會顯示它`;
+  document.getElementById('v3Note').textContent = (V3.baseNote || '') + extra;
+
+  const nc = V3.pts.geometry.attributes.color;
+  V3.nodes.forEach((n, i) => {
+    const on = used.has(i);
+    n.visible = document.getElementById('v3Nodes').checked && (!only || on);
+    const c = !n.visible ? bg : on ? cSelNode : dim(cNode);
+    nc.setXYZ(i, c.r, c.g, c.b);
+  });
+  nc.needsUpdate = true;
+  V3.pts.visible = document.getElementById('v3Nodes').checked;
+
+  const lc = V3.lines.geometry.attributes.color;
+  const showBeams = document.getElementById('v3Beams').checked;
+  const fatPos = [], fatCol = [];
+  V3.beams.forEach((b, i) => {
+    const mine = inFocus(b.part, b.line);
+    const base = b.kind === 'hydro' || b.kind === 'rail' ? cHydro : b.kind === 'bounded' ? cBounded : b.kind === 'torsion' ? cTorsion : cNormal;
+    const c = (only && !mine) ? bg : mine ? (b.kind === 'normal' ? cSel : base) : dim(base);
+    lc.setXYZ(i * 2, c.r, c.g, c.b); lc.setXYZ(i * 2 + 1, c.r, c.g, c.b);
+    if (mine) {
+      const A = V3.nodes[b.a].v, B = V3.nodes[b.b].v;
+      fatPos.push(A.x, A.y, A.z, B.x, B.y, B.z);
+      fatCol.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    }
+  });
+  lc.needsUpdate = true;
+  V3.lines.visible = showBeams;
+
+  // 高亮的 beam 另外疊一層粗線（一般 WebGL 線條無法加粗）
+  if (V3.fat) { V3.scene.remove(V3.fat); V3.fat.geometry.dispose(); V3.fat = null; }
+  if (showBeams && fatPos.length && THREE.LineSegments2 && HIGHLIGHT_BEAM_WIDTH > 1) {
+    if (!V3.fatMat) {
+      V3.fatMat = new THREE.LineMaterial({ vertexColors: true, linewidth: HIGHLIGHT_BEAM_WIDTH });
+      V3.fatMat.resolution.set(V3.box.clientWidth, V3.box.clientHeight);
+    }
+    const g = new THREE.LineSegmentsGeometry();
+    g.setPositions(fatPos); g.setColors(fatCol);
+    V3.fat = new THREE.LineSegments2(g, V3.fatMat);
+    V3.scene.add(V3.fat);
+  }
+
+  // 節點名稱：選取零件自己的節點用藍色，借來的用灰色
+  V3.labels.forEach(L => L.el.remove()); V3.labels = [];
+  if (sel && document.getElementById('v3Labels').checked) {
+    [...used].slice(0, 200).forEach(i => {
+      const n = V3.nodes[i];
+      if (n.id === state.findNode) return;  // 下面的高亮標記已經有名稱
+      // 「借」只用在節點來自其他零件；同零件但不在選取範圍內的節點照常顯示
+      const own = definedBy(n) || n.defs.some(d => d.part === sel);
+      const L = { v: n.v, el: makeLabel(own ? (n.defs.length > 1 ? `${n.id}（重複定義）` : n.id) : `${n.id}（借）`) };
+      if (!own) L.el.style.color = 'var(--muted)';
+      V3.labels.push(L);
+    });
+  }
+
+  // 「查節點」找到的節點：不管有沒有勾「節點」或「只看選取」都標出來
+  const found = foundNode();
+  if (found) {
+    const m = el('div', 'v3-find');
+    m.append(el('span', null, found.id));
+    V3.box.append(m);
+    V3.labels.push({ v: found.v, el: m });
+  }
+}
+
+function foundNode() {
+  return (V3 && state.findNode && V3.nodes.find(n => n.id === state.findNode)) || null;
+}
+
+// 查到的節點若在畫面外，平移視角讓它回到中央（在畫面內就不動視角）。回傳 3D 裡有沒有這顆節點
+function revealFound() {
+  const n = foundNode();
+  if (!n) return false;
+  V3.camera.updateMatrixWorld();
+  const p = n.v.clone().project(V3.camera);
+  if (p.z > 1 || Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.95) {
+    V3.camera.position.add(n.v.clone().sub(V3.controls.target));
+    V3.controls.target.copy(n.v);
+    V3.controls.update();
+  }
+  return true;
+}
+
+function fit3D() {
+  if (!V3 || !V3.nodes.length) return;
+  const box = new THREE.Box3();
+  V3.nodes.forEach(n => box.expandByPoint(n.v));
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length() || 1;
+  V3.controls.target.copy(c);
+  V3.camera.position.copy(c).add(new THREE.Vector3(0.9, 0.55, 0.9).normalize().multiplyScalar(size * 1.1));
+  V3.camera.near = size / 500; V3.camera.far = size * 50; V3.camera.updateProjectionMatrix();
+  V3.controls.update();
+}
+
+// ---------- 模型（flexbody 網格） ----------
+// flexbodies 的第一欄是「網格名稱」，對應 .dae 裡 <node name="...">。所有 .dae 的網格共用一個池子。
+const MESH = {
+  index: new Map(),    // .dae 路徑 -> 這個檔案裡的網格名稱 Set（只掃描文字，不解析）
+  parsed: new Set(),   // 已完整解析過的 .dae
+  keep: new Set(),     // 來自額外資料夾（已存進記憶）的網格名稱，換車時保留
+  geoms: new Map(),    // 網格名稱 -> 已套用位置的 BufferGeometry
+  group: null, mats: null, active: false, busy: false,
+};
+
+function neededMeshes() {
+  const byMesh = new Map(); let withPos = 0;
+  for (const name of state.installed) {
+    const rec = state.parts.get(name);
+    if (!rec || !Array.isArray(rec.data.flexbodies)) continue;
+    for (const r of rec.data.flexbodies) {
+      if (!Array.isArray(r) || typeof r[0] !== 'string' || r[0] === 'mesh') continue;
+      // 一列裡可能有多個物件（例如第 3 欄是 {"materialOverride":...}，第 4 欄才是 pos/rot/scale），要找帶有變換的那個
+      const tf = r.slice(1).find(x => x && typeof x === 'object' && !Array.isArray(x) && (x.pos || x.rot || x.scale)) || null;
+      if (tf) withPos++;
+      if (!byMesh.has(r[0])) byMesh.set(r[0], []);
+      byMesh.get(r[0]).push({ part: name, line: r.__line, tf });
+    }
+  }
+  return { byMesh, withPos };
+}
+
+const meshStatus = t => { document.getElementById('meshStatus').textContent = t; };
+const nextFrame = () => new Promise(r => setTimeout(r, 0));
+
+async function loadMeshes() {
+  if (!V3 || MESH.busy) return;
+  if (!state.daeFiles.size && !MESH.geoms.size) { meshStatus('沒有找到 .dae 檔（請用「選擇車輛資料夾」載入）'); return; }
+  if (typeof THREE.ColladaLoader === 'undefined') { meshStatus('模型讀取器沒有載入成功，請重新整理頁面'); return; }
+  MESH.busy = true; MESH.active = true;
+  try {
+    const { byMesh } = neededMeshes();
+    const want = () => [...byMesh.keys()].filter(m => !MESH.geoms.has(m));
+    // 1. 掃描還沒看過的 .dae，記下裡面有哪些網格名稱
+    let k = 0;
+    for (const [path, file] of state.daeFiles) {
+      k++;
+      if (MESH.index.has(path)) continue;
+      meshStatus(`掃描 ${path}（${k}/${state.daeFiles.size}）…`); await nextFrame();
+      const text = await file.text();
+      const names = new Set();
+      for (const m of text.matchAll(/<node\b[^>]*\bname="([^"]*)"/g)) names.add(m[1]);
+      MESH.index.set(path, names);
+    }
+    // 2. 只解析含有「目前需要的網格」的檔案
+    const loader = new THREE.ColladaLoader();
+    const newKeep = [];
+    for (const [path, names] of MESH.index) {
+      if (MESH.parsed.has(path)) continue;
+      if (!want().some(m => names.has(m))) continue;
+      meshStatus(`解析 ${path}（檔案大時要等幾秒）…`); await nextFrame();
+      // 拿掉貼圖區塊，避免讀取器嘗試載入圖片
+      // BeamNG 不看 <up_axis>，一律把頂點當成 z 朝上的車輛座標；有些模組的 .dae 標成 Y_UP 但資料其實是 z 朝上，
+      // 照標籤轉會讓那些零件整個立起來，所以這裡強制當成 Z_UP
+      const text = (await state.daeFiles.get(path).text())
+        .replace(/<library_images>[\s\S]*?<\/library_images>/, '')
+        .replace(/<up_axis>[^<]*<\/up_axis>/, '<up_axis>Z_UP</up_axis>');
+      const col = loader.parse(text, '');
+      col.scene.updateMatrixWorld(true);  // Z_UP 檔案會被轉成 y 朝上，和節點的換算方式一致
+      col.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const name = o.name || (o.parent && o.parent.name);
+        if (!name || MESH.geoms.has(name)) return;
+        const g = o.geometry.clone();
+        g.applyMatrix4(o.matrixWorld);
+        g.clearGroups();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        MESH.geoms.set(name, g);
+        if (state.extraDae.has(path)) newKeep.push(name);
+      });
+      MESH.parsed.add(path);
+      // 額外資料夾的網格：只把這台車用到的存進記憶（整個 common 太大）
+      const need = newKeep.filter(n => byMesh.has(n));
+      need.forEach(n => MESH.keep.add(n));
+      if (need.length) { await cachePut('mesh', need.map(n => [n, geomToRecord(MESH.geoms.get(n))])); updateCacheInfo(); }
+      newKeep.length = 0;
+    }
+    buildMeshes();
+  } catch (e) {
+    console.error(e);
+    meshStatus('讀取模型失敗：' + e.message);
+  } finally {
+    MESH.busy = false;
+  }
+}
+
+function buildMeshes() {
+  if (!V3 || !MESH.active) return;
+  if (!MESH.group) {
+    MESH.group = new THREE.Group();
+    V3.scene.add(MESH.group);
+    V3.scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+    V3.camera.add(sun); V3.scene.add(V3.camera);
+  }
+  MESH.group.clear();
+  const { byMesh, withPos } = neededMeshes();
+  const lost = [];
+  // BeamNG 座標 → three.js 座標的換軸矩陣：(x, y, z) → (x, z, -y)
+  const C = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
+  const Cinv = C.clone().transpose();
+  const vars = currentVars();
+  const n3 = (o, k, d) => (o && numVal(o[k], vars) !== null ? numVal(o[k], vars) : d);
+  for (const [mesh, refs] of byMesh) {
+    const g = MESH.geoms.get(mesh);
+    if (!g) { lost.push(mesh); continue; }
+    // 沒有 pos/rot/scale 的：網格在 .dae 裡已經是整車座標，直接放
+    const plain = refs.filter(r => !r.tf);
+    if (plain.length) {
+      const m = new THREE.Mesh(g);
+      m.userData.refs = plain;  // [{ part, line }]：哪些零件的哪一行用了這個網格
+      m.renderOrder = -1;
+      MESH.group.add(m);
+    }
+    // 有 pos/rot/scale 的（多半是輪框）：每一列各放一份，位置再加上插槽的 nodeOffset
+    for (const r of refs.filter(r => r.tf)) {
+      // ignoreNodeOffset：網格在 .dae 裡已經放在最終位置，不要再加插槽的 nodeOffset（否則位移會加兩次）
+      const off = (!r.tf.ignoreNodeOffset && state.offsets && state.offsets.get(r.part)) || { x: 0, y: 0, z: 0 };
+      const px = n3(r.tf.pos, 'x', 0);
+      const pos = new THREE.Vector3(px + (px < 0 ? -1 : 1) * off.x, n3(r.tf.pos, 'y', 0) + off.y, n3(r.tf.pos, 'z', 0) + off.z);
+      const d2r = Math.PI / 180;
+      const rot = new THREE.Euler(n3(r.tf.rot, 'x', 0) * d2r, n3(r.tf.rot, 'y', 0) * d2r, n3(r.tf.rot, 'z', 0) * d2r, 'XYZ');
+      const scl = new THREE.Vector3(n3(r.tf.scale, 'x', 1), n3(r.tf.scale, 'y', 1), n3(r.tf.scale, 'z', 1));
+      const M = new THREE.Matrix4().compose(pos, new THREE.Quaternion().setFromEuler(rot), scl);  // 在 BeamNG 座標下組合
+      const m = new THREE.Mesh(g);
+      m.matrixAutoUpdate = false;
+      m.matrix.copy(C).multiply(M).multiply(Cinv);  // 換回 three.js 座標
+      m.userData.refs = [r];
+      m.renderOrder = -1;
+      MESH.group.add(m);
+    }
+  }
+  let t = `模型：顯示 ${MESH.group.children.length} 個網格`;
+  if (lost.length) t += ` · ${lost.length} 個找不到（清單在下方）`;
+  if (withPos) t += ` · ${withPos} 個有 pos/rot/scale（已套用，旋轉順序為推測）`;
+  meshStatus(t);
+  renderMissing(lost.sort((a, b) => a.localeCompare(b)), byMesh);
+  recolorMeshes();
+}
+
+// 找不到的網格：可收合清單，列出網格名稱與用到它的零件（點一下跳到該零件的那一行）
+function renderMissing(lost, byMesh) {
+  const box = document.getElementById('meshMissing');
+  const ul = document.getElementById('meshMissingList');
+  const sum = document.getElementById('meshMissingSum');
+  ul.textContent = '';
+  box.hidden = !lost.length;
+  if (!lost.length) return;
+  sum.textContent = `找不到的模型（${lost.length}）`;
+  const hint = state.extraTexts.size && !state.extraDae.size
+    ? '若它們在 common 裡，重新「加入額外資料夾」一次即可存進記憶'
+    : '只存在 .cdae 編譯檔裡的網格網頁讀不到';
+  sum.append(el('span', 'hint', hint));
+  for (const mesh of lost) {
+    const li = el('li');
+    li.append(el('span', 'mname', mesh));
+    // 同一個零件同一行只列一次
+    const seen = new Set();
+    for (const r of byMesh.get(mesh) || []) {
+      const k = r.part + ':' + r.line;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const rec = state.parts.get(r.part);
+      const b = el('button', 'mref', `${r.part}${r.line ? ' · ' + (rec ? rec.file.split('/').pop() + ':' : 'L') + r.line : ''}`);
+      b.type = 'button';
+      b.title = '跳到這個零件的 flexbodies 這一行';
+      b.addEventListener('click', () => selectPart(r.part, r.line));
+      li.append(b);
+    }
+    ul.append(li);
+  }
+}
+
+function recolorMeshes() {
+  if (!MESH.group) return;
+  const sel = state.selected;
+  const only = document.getElementById('v3Only').checked && sel;
+  const mk = (color, opacity) => new THREE.MeshLambertMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+  if (MESH.mats) { MESH.mats.base.dispose(); MESH.mats.sel.dispose(); }
+  MESH.mats = { base: mk(cssColor('--muted'), sel ? 0.12 : 0.3), sel: mk(cssColor('--accent'), 0.5) };
+  MESH.group.children.forEach(m => {
+    const mine = m.userData.refs.some(r => inFocus(r.part, r.line));
+    m.material = mine ? MESH.mats.sel : MESH.mats.base;
+    m.visible = !only || mine;
+  });
+  MESH.group.visible = document.getElementById('v3Mesh').checked;
+}
+
+['v3Nodes', 'v3Beams', 'v3Labels', 'v3Only'].forEach(id => document.getElementById(id).addEventListener('change', recolor3D));
+document.getElementById('v3Mesh').addEventListener('change', recolorMeshes);
+document.getElementById('v3Fit').addEventListener('click', fit3D);
+document.getElementById('meshLoad').addEventListener('click', loadMeshes);
+
+// ---------- 3D 放大 ----------
+// 嵌在網頁裡時無法開新的作業系統視窗，所以改成「蓋滿整個畫面」，瀏覽器允許的話再進全螢幕
+const panel3d = document.getElementById('panel3d');
+const maxBtn = document.getElementById('v3Max');
+function setMax(on) {
+  panel3d.classList.toggle('v3max', on);
+  document.body.classList.toggle('v3max-open', on);
+  maxBtn.textContent = on ? '⤡ 還原' : '⤢ 放大';
+  if (on && panel3d.requestFullscreen && !document.fullscreenElement) panel3d.requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+maxBtn.addEventListener('click', () => setMax(!panel3d.classList.contains('v3max')));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel3d.classList.contains('v3max')) setMax(false); });
+// 使用者用 Esc 離開瀏覽器全螢幕時，一起還原
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && panel3d.classList.contains('v3max')) setMax(false); });
+if (typeof THREE === 'undefined') document.getElementById('v3Note').textContent = '3D 函式庫沒有載入成功，請重新整理頁面再試。';
+else init3D();
+restoreCache();
+
+// ---------- 左右分割線 ----------
+(function () {
+  const main = document.querySelector('.main');
+  const bar = document.getElementById('splitter');
+  const DEFAULT = 55;
+  const setSplit = pct => {
+    pct = Math.min(80, Math.max(20, pct));
+    main.style.setProperty('--split', pct + '%');
+    bar.setAttribute('aria-valuenow', Math.round(pct));
+    try { localStorage.setItem('slotTreeSplit', pct); } catch (e) {}
+    return pct;
+  };
+  let cur = DEFAULT;
+  try { const s = parseFloat(localStorage.getItem('slotTreeSplit')); if (s) cur = s; } catch (e) {}
+  cur = setSplit(cur);
+  bar.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('drag'); document.body.classList.add('resizing');
+    const rect = main.getBoundingClientRect();
+    const move = ev => { cur = setSplit((ev.clientX - rect.left) / rect.width * 100); };
+    const up = () => {
+      bar.classList.remove('drag'); document.body.classList.remove('resizing');
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up);
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+  });
+  bar.addEventListener('dblclick', () => { cur = setSplit(DEFAULT); });
+  bar.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { cur = setSplit(cur - 2); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { cur = setSplit(cur + 2); e.preventDefault(); }
+  });
+})();
+</script>
