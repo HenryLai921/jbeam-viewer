@@ -63,6 +63,8 @@
 .v3-find { position: absolute; width: 0; height: 0; pointer-events: none; color: var(--find-node); z-index: 2; }
 .v3-find::before { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); background: currentColor; box-shadow: 0 0 0 2px var(--sunken); }
 .v3-find span { position: absolute; left: 18px; transform: translateY(-50%); padding: 3px 10px; border-radius: 6px; background: var(--surface); border: 2px solid currentColor; font-family: var(--mono); font-size: 18px; font-weight: 800; white-space: nowrap; }
+.v3-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 14px; color: var(--fg); background: var(--sunken); z-index: 4; }
+.v3-error p { margin: 0; max-width: 46em; white-space: pre-line; }
 .v3-label.axis { font-weight: 800; font-size: 12px; }
 .v3-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); padding-top: 8px; }
 .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
@@ -283,7 +285,7 @@ td.pcv { color: var(--pc); font-weight: 600; }
           <summary id="meshMissingSum"></summary>
           <ul id="meshMissingList"></ul>
         </details>
-        <div class="v3" id="v3"><div class="v3-tip" id="v3Tip" hidden></div></div>
+        <div class="v3" id="v3"><div class="v3-tip" id="v3Tip" hidden></div><div class="v3-error" id="v3Error" role="alert" hidden><p id="v3ErrorText"></p><button class="btn primary" id="v3Retry" type="button">重試</button></div></div>
         <div class="v3-legend">
           <span><span class="sw" id="swNormal"></span>一般 beam</span>
           <span><span class="sw" id="swBounded"></span>BOUNDED（避震、止擋）</span>
@@ -1161,9 +1163,14 @@ const cssColor = name => new THREE.Color(getComputedStyle(document.documentEleme
 function init3D() {
   if (V3 || typeof THREE === 'undefined') return;
   const box = document.getElementById('v3');
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true }); }
+  catch (e) { renderer = new THREE.WebGLRenderer({ antialias: false }); }  // 有些環境只有關掉反鋸齒才建得起來
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   box.prepend(renderer.domElement);
+  // 顯示卡重置或瀏覽器收回資源時，畫面會變空白；恢復後 three.js 會自己重畫
+  renderer.domElement.addEventListener('webglcontextlost', () => show3DError('瀏覽器中斷了 3D 繪圖（WebGL context lost）。\n通常會自動恢復；如果沒有，請重新整理頁面。', false));
+  renderer.domElement.addEventListener('webglcontextrestored', () => show3DError(''));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 500);
   camera.position.set(4, 3, 4);
@@ -1382,6 +1389,7 @@ function recolor3D() {
   const sel = state.selected;
   const only = document.getElementById('v3Only').checked && sel;
   const bg = cssColor('--sunken');
+  V3.scene.background = bg;  // 不設的話固定是黑色，淺色主題下深色的節點會看不見
   // 選取零件：節點用桃紅、beam 用黃，和模型的藍色區分
   const cNode = cssColor('--fg'), cSel = cssColor('--sel-beam'), cSelNode = cssColor('--sel-node');
   document.getElementById('swSelNode').style.background = '#' + cSelNode.getHexString();
@@ -1706,8 +1714,45 @@ maxBtn.addEventListener('click', () => setMax(!panel3d.classList.contains('v3max
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel3d.classList.contains('v3max')) setMax(false); });
 // 使用者用 Esc 離開瀏覽器全螢幕時，一起還原
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && panel3d.classList.contains('v3max')) setMax(false); });
-if (typeof THREE === 'undefined') document.getElementById('v3Note').textContent = '3D 函式庫沒有載入成功，請重新整理頁面再試。';
-else init3D();
+
+// ---------- 啟動 3D（失敗時說明原因，不影響零件樹） ----------
+const THREE_FILES = [
+  ['build/three.min.js', () => typeof THREE !== 'undefined'],
+  ['examples/js/controls/OrbitControls.js', () => THREE.OrbitControls],
+  ['examples/js/loaders/ColladaLoader.js', () => THREE.ColladaLoader],
+  ['examples/js/lines/LineSegmentsGeometry.js', () => THREE.LineSegmentsGeometry],
+  ['examples/js/lines/LineMaterial.js', () => THREE.LineMaterial],
+  ['examples/js/lines/LineSegments2.js', () => THREE.LineSegments2],
+];
+function show3DError(msg, canRetry = true) {
+  document.getElementById('v3ErrorText').textContent = msg;
+  document.getElementById('v3Retry').hidden = !canRetry;
+  document.getElementById('v3Error').hidden = !msg;
+}
+const loadScript = src => new Promise((ok, fail) => {
+  const s = document.createElement('script');
+  s.src = src; s.onload = ok; s.onerror = () => { s.remove(); fail(new Error(src)); };
+  document.head.append(s);
+});
+async function start3D() {
+  if (V3) return;
+  show3DError('');
+  // jsdelivr 沒載到的檔案，改從備用的 unpkg 補
+  try {
+    for (const [file, ready] of THREE_FILES) if (!ready()) await loadScript('https://unpkg.com/three@0.128.0/' + file);
+  } catch (e) {
+    show3DError('3D 函式庫（three.js）下載失敗。\n請檢查網路，或確認擋廣告、防火牆沒有擋掉 cdn.jsdelivr.net 和 unpkg.com，再按重試。');
+    return;
+  }
+  try { init3D(); } catch (e) {
+    console.error(e);
+    show3DError(/WebGL/i.test(e.message)
+      ? '瀏覽器無法建立 3D 畫面（WebGL）。\n請到瀏覽器設定開啟「圖形加速／硬體加速」，然後完全關閉瀏覽器再重開。'
+      : `3D 檢視啟動失敗：${e.message}`);
+  }
+}
+document.getElementById('v3Retry').addEventListener('click', start3D);
+start3D();
 restoreCache();
 
 // ---------- 左右分割線 ----------
