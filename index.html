@@ -63,6 +63,9 @@
 .v3-find { position: absolute; width: 0; height: 0; pointer-events: none; color: var(--find-node); z-index: 2; }
 .v3-find::before { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; transform: translate(-50%, -50%); background: currentColor; box-shadow: 0 0 0 2px var(--sunken); }
 .v3-find span { position: absolute; left: 18px; transform: translateY(-50%); padding: 3px 10px; border-radius: 6px; background: var(--surface); border: 2px solid currentColor; font-family: var(--mono); font-size: 18px; font-weight: 800; white-space: nowrap; }
+.extra-state { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.extra-state.ok { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.extra-state.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .v3-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 14px; color: var(--fg); background: var(--sunken); z-index: 4; }
 .v3-error p { margin: 0; max-width: 46em; white-space: pre-line; }
 .v3-label.axis { font-weight: 800; font-size: 12px; }
@@ -230,7 +233,7 @@ td.pcv { color: var(--pc); font-weight: 600; }
       <input type="file" id="dirInput" webkitdirectory directory multiple>
       <label class="btn" for="extraInput" title="例如從遊戲解出來的 vehicles\common">加入額外資料夾</label>
       <input type="file" id="extraInput" webkitdirectory directory multiple>
-      <span class="lbl" id="cacheInfo" hidden></span>
+      <span class="extra-state" id="cacheInfo" role="status"></span>
       <button class="btn" id="cacheClear" type="button" hidden title="刪除瀏覽器裡記住的額外資料夾內容">清除記憶</button>
     </div>
     <div class="grp">
@@ -943,35 +946,59 @@ async function loadFiles(fileList, replace) {
     addFile(rel, text);
     if (!replace) { state.extraTexts.set(rel, text); newExtra.push([rel, text]); }
   }
-  if (newExtra.length) { await cachePut('jbeam', newExtra); updateCacheInfo(); }
+  if (!replace) saveExtra([...fileList], newExtra, daes);  // 在背景存，不擋畫面
   fillPcSelect();
   renderTree();
   document.getElementById('sideBody').innerHTML = '<div class="empty-state">點零件樹裡的零件名稱，這裡會顯示它的插槽、變數與原始碼。</div>';
 }
 
-// ---------- 記憶（IndexedDB）：額外資料夾的 jbeam 文字與用過的網格 ----------
+// ---------- 記憶（IndexedDB）：整份額外資料夾（例如 common） ----------
+// 選過一次就存進這個瀏覽器，之後重新整理、重開都不用再選。各個 store：
+//   jbeam    路徑 -> 文字
+//   dae      路徑 -> { gz, blob }          壓縮後的 .dae（要用到才讀出來）
+//   daeIndex 路徑 -> { names, sig }        裡面有哪些網格，開網頁時只讀這個，所以很快
+//   mesh     網格名稱 -> 頂點資料           已解析過的網格，省下重新解析大檔的時間
+//   meta     'state' -> 'saving' | 'done'；'roots' -> 選過的資料夾名稱
 // 只存在這個瀏覽器；清除網站資料就會不見。任何錯誤都只是「記不住」，不影響主功能。
+const STORES = ['jbeam', 'mesh', 'dae', 'daeIndex', 'meta'];
 let cacheDB = null;
 function cacheOpen() {
   if (cacheDB) return cacheDB;
   cacheDB = new Promise(res => {
     try {
-      const r = indexedDB.open('jbeamPartTree', 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore('jbeam'); r.result.createObjectStore('mesh'); };
-      r.onsuccess = () => res(r.result);
+      const r = indexedDB.open('jbeamPartTree', 2);
+      r.onupgradeneeded = () => { for (const n of STORES) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+      r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
       r.onerror = () => res(null);
+      r.onblocked = () => { document.getElementById('status').textContent = '另一個分頁開著舊版工具，記憶暫時不能用。請關掉那個分頁再重新整理。'; res(null); };
     } catch (e) { res(null); }
   });
   return cacheDB;
 }
+// 回傳有沒有真的存成功（空間不足時會是 false）
 async function cachePut(store, entries) {
-  const db = await cacheOpen(); if (!db) return;
-  await new Promise(res => {
+  const db = await cacheOpen(); if (!db) return false;
+  return new Promise(res => {
     try {
       const tx = db.transaction(store, 'readwrite');
       for (const [k, v] of entries) tx.objectStore(store).put(v, k);
-      tx.oncomplete = tx.onerror = tx.onabort = () => res();
-    } catch (e) { console.warn(e); res(); }
+      tx.oncomplete = () => res(true);
+      tx.onerror = tx.onabort = () => { console.warn(tx.error); res(false); };
+    } catch (e) { console.warn(e); res(false); }
+  });
+}
+async function cacheGet(store, key) {
+  const db = await cacheOpen(); if (!db) return undefined;
+  return new Promise(res => {
+    try { const q = db.transaction(store).objectStore(store).get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }
+    catch (e) { res(undefined); }
+  });
+}
+async function cacheDelete(store, keys) {
+  const db = await cacheOpen(); if (!db) return;
+  await new Promise(res => {
+    try { const tx = db.transaction(store, 'readwrite'); for (const k of keys) tx.objectStore(store).delete(k); tx.oncomplete = tx.onerror = tx.onabort = () => res(); }
+    catch (e) { res(); }
   });
 }
 async function cacheAll(store) {
@@ -995,36 +1022,119 @@ function recordToGeom(r) {
   if (r.idx) g.setIndex(new THREE.BufferAttribute(r.idx, 1));
   return g;
 }
+const daeNames = text => { const n = new Set(); for (const m of text.matchAll(/<node\b[^>]*\bname="([^"]*)"/g)) n.add(m[1]); return n; };
+const daeSig = f => `${f.name}|${f.size}|${f.lastModified}`;
+// 記憶裡的 .dae：跟 File 一樣有 text()，用到時才從 IndexedDB 讀出來解壓縮
+const storedDae = path => ({
+  async text() {
+    const r = await cacheGet('dae', path);
+    if (!r) throw new Error(`記憶裡的 ${path} 讀不到，請重新加入額外資料夾`);
+    return r.gz ? new Response(r.blob.stream().pipeThrough(new DecompressionStream('gzip'))).text() : r.blob.text();
+  },
+});
+
+// status：none 沒加入 / saving 存到一半 / partial 只記住一部分 / done 完整記住 / failed 存不進去
+const EXTRA = { status: 'none', roots: new Set(), sigs: new Map(), done: 0, total: 0, job: Promise.resolve(), gen: 0 };
+
+function saveExtra(all, texts, daes) {
+  const gen = EXTRA.gen;
+  all.forEach(f => { const root = (f.webkitRelativePath || '').split('/')[0]; if (root) EXTRA.roots.add(root); });
+  EXTRA.status = 'saving'; EXTRA.done = 0; EXTRA.total = daes.length;
+  updateCacheInfo();
+  EXTRA.job = EXTRA.job.then(() => saveExtraJob(gen, texts, daes)).catch(e => { console.error(e); if (gen === EXTRA.gen) EXTRA.status = 'failed'; }).then(updateCacheInfo);
+}
+async function saveExtraJob(gen, texts, daes) {
+  if (gen !== EXTRA.gen) return;
+  EXTRA.status = 'saving'; EXTRA.done = 0; EXTRA.total = daes.length;
+  // 請瀏覽器不要在空間吃緊時自動清掉（不答應也沒關係）
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
+  const must = async (store, entries) => { if (!await cachePut(store, entries)) throw new Error('無法寫入瀏覽器的儲存空間'); };
+  // 先標成「存到一半」：中途關掉網頁的話，下次才知道不完整
+  await must('meta', [['state', 'saving'], ['roots', [...EXTRA.roots]]]);
+  await must('jbeam', texts);
+  const known = new Set(EXTRA.sigs.values());
+  const queue = [...daes];
+  const work = async () => {
+    for (let f; gen === EXTRA.gen && (f = queue.shift());) {
+      const path = f.webkitRelativePath || f.name, sig = daeSig(f);
+      if (!known.has(sig)) {  // 已經存過、沒有改過的檔案跳過
+        const names = daeNames(await f.text());
+        const gz = typeof CompressionStream !== 'undefined';
+        const blob = gz ? await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob() : f;
+        if (gen !== EXTRA.gen) return;
+        if (EXTRA.sigs.has(path)) {  // 同一個檔案更新過（例如遊戲改版）：丟掉舊的網格
+          const old = [...names, ...(MESH.index.get(path) || [])];
+          await cacheDelete('mesh', old);
+          old.forEach(n => { MESH.keep.delete(n); MESH.geoms.delete(n); });
+          MESH.parsed.delete(path);
+        }
+        MESH.index.set(path, names);
+        await must('dae', [[path, { gz, blob }]]);
+        await must('daeIndex', [[path, { names: [...names], sig }]]);
+        EXTRA.sigs.set(path, sig);
+      }
+      EXTRA.done++; updateCacheInfo();
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+  if (gen !== EXTRA.gen) return;
+  await must('meta', [['state', 'done']]);
+  EXTRA.status = 'done';
+}
+
 function updateCacheInfo() {
-  const info = document.getElementById('cacheInfo'), btn = document.getElementById('cacheClear');
-  const n = state.extraTexts.size, m = MESH.keep.size;
-  info.hidden = btn.hidden = !(n || m);
-  info.textContent = `已記住額外資料夾（${n} 個 jbeam、${m} 個網格）`;
+  const info = document.getElementById('cacheInfo');
+  const name = EXTRA.roots.size ? [...EXTRA.roots].join('、') : '額外資料夾';
+  const [cls, text, tip] = {
+    none: ['warn', 'common：尚未加入', '官方車共用的零件與模型會找不到。按「加入額外資料夾」選一次 common 就會記住。'],
+    saving: ['', `${name}：記憶中 ${EXTRA.done}/${EXTRA.total}，請先不要關閉網頁`, '可以先繼續使用，存完就不用再選這個資料夾。'],
+    partial: ['warn', `${name}：只記住一部分，請再加入一次`, '上次沒有存完，或是舊版工具留下的記憶。再選一次同樣的資料夾就會補齊。'],
+    failed: ['warn', `${name}：這次可用，但沒有存進記憶`, '可能是磁碟空間不足，或在無痕模式。重新整理後要再選一次。'],
+    done: ['ok', `✓ ${name}：已記住，不用再選`, `${state.extraTexts.size} 個 jbeam、${EXTRA.sigs.size} 個 .dae 模型檔`],
+  }[EXTRA.status];
+  info.className = 'extra-state ' + cls;
+  info.textContent = text; info.title = tip;
+  document.getElementById('cacheClear').hidden = EXTRA.status === 'none';
 }
 async function restoreCache() {
+  updateCacheInfo();
   const texts = await cacheAll('jbeam');
+  const daes = await cacheAll('daeIndex');
   const meshes = typeof THREE === 'undefined' ? [] : await cacheAll('mesh');
-  if (!texts.length && !meshes.length) return;
+  const roots = await cacheGet('meta', 'roots'), saved = await cacheGet('meta', 'state');
+  if (EXTRA.status !== 'none') return;  // 讀取期間使用者已經自己選了資料夾
+  if (!texts.length && !daes.length && !meshes.length) return;
   if (state.isDemo) {  // 有記憶就不顯示範例車
     state.files.clear(); state.parts.clear(); state.dupes.clear(); state.pcs.clear(); state.selected = null;
     state.isDemo = false;
   }
   for (const [p, t] of texts) { state.extraTexts.set(p, t); addFile(p, t); }
+  for (const [p, r] of daes) {
+    state.daeFiles.set(p, storedDae(p)); state.extraDae.add(p);
+    MESH.index.set(p, new Set(r.names)); EXTRA.sigs.set(p, r.sig);
+  }
   for (const [n, r] of meshes) {
     if (MESH.geoms.has(n)) continue;
     try { MESH.geoms.set(n, recordToGeom(r)); MESH.keep.add(n); } catch (e) { console.warn(e); }
   }
+  (roots || []).forEach(x => EXTRA.roots.add(x));
+  EXTRA.status = saved === 'done' ? 'done' : 'partial';
   document.getElementById('notice').hidden = true;
   fillPcSelect(); renderTree(); updateCacheInfo();
   document.getElementById('status').textContent = '已自動載入記住的額外資料夾，接著選擇車輛資料夾即可';
 }
 async function clearCache() {
+  EXTRA.gen++;  // 讓還在存的工作停下來，等它停好再清
+  await EXTRA.job;
   const db = await cacheOpen();
   if (db) await new Promise(res => {
-    try { const tx = db.transaction(['jbeam', 'mesh'], 'readwrite'); tx.objectStore('jbeam').clear(); tx.objectStore('mesh').clear(); tx.oncomplete = tx.onerror = () => res(); }
+    try { const tx = db.transaction(STORES, 'readwrite'); STORES.forEach(n => tx.objectStore(n).clear()); tx.oncomplete = tx.onerror = tx.onabort = () => res(); }
     catch (e) { res(); }
   });
+  // 記憶裡的 .dae 已經刪掉，讀不到了，所以一起移除
+  for (const p of state.extraDae) { state.daeFiles.delete(p); MESH.index.delete(p); }
   state.extraTexts.clear(); state.extraDae.clear(); MESH.keep.clear();
+  EXTRA.status = 'none'; EXTRA.roots.clear(); EXTRA.sigs.clear();
   updateCacheInfo();
   document.getElementById('status').textContent = '已清除記憶（目前畫面上的資料保留到下次換車或重新整理）';
 }
@@ -1545,10 +1655,7 @@ async function loadMeshes() {
       k++;
       if (MESH.index.has(path)) continue;
       meshStatus(`掃描 ${path}（${k}/${state.daeFiles.size}）…`); await nextFrame();
-      const text = await file.text();
-      const names = new Set();
-      for (const m of text.matchAll(/<node\b[^>]*\bname="([^"]*)"/g)) names.add(m[1]);
-      MESH.index.set(path, names);
+      MESH.index.set(path, daeNames(await file.text()));
     }
     // 2. 只解析含有「目前需要的網格」的檔案
     const loader = new THREE.ColladaLoader();
@@ -1577,7 +1684,7 @@ async function loadMeshes() {
         if (state.extraDae.has(path)) newKeep.push(name);
       });
       MESH.parsed.add(path);
-      // 額外資料夾的網格：只把這台車用到的存進記憶（整個 common 太大）
+      // 額外資料夾的網格：把這台車用到的解析結果也存起來，下次不用重新解析
       const need = newKeep.filter(n => byMesh.has(n));
       need.forEach(n => MESH.keep.add(n));
       if (need.length) { await cachePut('mesh', need.map(n => [n, geomToRecord(MESH.geoms.get(n))])); updateCacheInfo(); }
@@ -1655,8 +1762,8 @@ function renderMissing(lost, byMesh) {
   box.hidden = !lost.length;
   if (!lost.length) return;
   sum.textContent = `找不到的模型（${lost.length}）`;
-  const hint = state.extraTexts.size && !state.extraDae.size
-    ? '若它們在 common 裡，重新「加入額外資料夾」一次即可存進記憶'
+  const hint = EXTRA.status === 'none' ? '還沒加入 common，官方共用的模型會找不到；請用「加入額外資料夾」選一次'
+    : EXTRA.status === 'partial' ? 'common 只記住一部分，請用「加入額外資料夾」再選一次'
     : '只存在 .cdae 編譯檔裡的網格網頁讀不到';
   sum.append(el('span', 'hint', hint));
   for (const mesh of lost) {
