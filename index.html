@@ -39,10 +39,6 @@
       <label class="lbl" for="varInput">查變數</label>
       <input type="search" id="varInput" placeholder="$camber_F">
     </div>
-    <div class="grp">
-      <label class="check"><input type="checkbox" id="showEmpty"> 顯示空插槽</label>
-    </div>
-    <span class="status" id="status"></span>
   </div>
 
   <div class="notice" id="notice">目前顯示的是內建的小範例（假資料 demo_car）。按「選擇車輛資料夾」載入你自己的車，例如 <code>bolide</code> 或
@@ -54,6 +50,8 @@
       <div class="panel-head">
         <h2>零件樹</h2>
         <button class="btn menu" id="toggleAll" type="button" data-open="1">全部收合</button>
+        <label class="check"><input type="checkbox" id="showEmpty"> 顯示空插槽</label>
+        <span class="status" id="status"></span>
       </div>
       <div class="panel-body" id="treeBody">
         <div class="tree" id="tree"></div>
